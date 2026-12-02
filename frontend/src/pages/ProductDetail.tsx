@@ -12,6 +12,14 @@ import { ProductCard } from '../components/product/ProductCard';
 
 import axios from 'axios';
 import type { Product } from '../types';
+import { getImageUrl } from '../utils/imageUrl';
+import {
+  DEALS_UPDATED_EVENT,
+  evaluateDealWindow,
+  getAuthoritativeNowMs,
+  notifyDealsUpdated,
+  syncServerTime,
+} from '../utils/dealUtils';
 
 export const ProductDetail: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
@@ -20,6 +28,7 @@ export const ProductDetail: React.FC = () => {
 
   const [product, setProduct] = useState<Product | null>(null);
   const [related, setRelated] = useState<Product[]>([]);
+  const [categoryBreadcrumbs, setCategoryBreadcrumbs] = useState<Array<{ _id: string; name: string; slug: string }>>([]);
   const [activeImage, setActiveImage] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
   const [loading, setLoading] = useState<boolean>(true);
@@ -27,25 +36,56 @@ export const ProductDetail: React.FC = () => {
   const [added, setAdded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    const fetchProduct = async () => {
-      setLoading(true);
-      try {
-        const res = await axios.get(`/api/products/${slug}`);
-        if (res.data.success) {
-          setProduct(res.data.product);
-          setRelated(res.data.relatedProducts || []);
-          setActiveImage(res.data.product.images[0]);
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
+  const fetchProduct = React.useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await axios.get(`/api/products/${slug}`, { params: { _t: Date.now() } });
+      if (res.data?.serverTime) syncServerTime(res.data.serverTime);
+      if (res.data.success) {
+        setProduct(res.data.product);
+        setRelated(res.data.relatedProducts || []);
+        setCategoryBreadcrumbs(res.data.categoryBreadcrumbs || []);
+        if (!silent) setActiveImage(res.data.product.images[0]);
       }
-    };
-    fetchProduct();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      console.error(err);
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, [slug]);
+
+  useEffect(() => {
+    fetchProduct(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [fetchProduct]);
+
+  useEffect(() => {
+    const handleRefresh = () => fetchProduct(true);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') fetchProduct(true);
+    };
+    window.addEventListener(DEALS_UPDATED_EVENT, handleRefresh);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleRefresh);
+    return () => {
+      window.removeEventListener(DEALS_UPDATED_EVENT, handleRefresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleRefresh);
+    };
+  }, [fetchProduct]);
+
+  useEffect(() => {
+    if (!product?.dealInfo?.active || !product.dealInfo.endTime) return;
+    const timer = setInterval(() => {
+      const evalRes = evaluateDealWindow(product.dealInfo, getAuthoritativeNowMs());
+      if (!evalRes.isActive) {
+        clearInterval(timer);
+        notifyDealsUpdated();
+        fetchProduct(true);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [product?.dealInfo, fetchProduct]);
 
   const handleAddToCart = () => {
     if (!product) return;
@@ -83,7 +123,7 @@ export const ProductDetail: React.FC = () => {
   const lowStock = product.stock > 0 && product.stock <= 5;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 sm:py-8 space-y-8 sm:space-y-10 pb-28 md:pb-8">
+    <div className="max-w-7xl mx-auto px-4 py-6 sm:py-8 space-y-8 sm:space-y-10 pb-36 md:pb-8">
       <Helmet>
         <title>{product.name} | Quick Solutions For U</title>
         <meta name="description" content={product.description.substring(0, 160)} />
@@ -115,12 +155,23 @@ export const ProductDetail: React.FC = () => {
       </Helmet>
 
       {/* Breadcrumb */}
-      <nav className="flex items-center gap-1.5 text-xs text-slate-500" aria-label="Breadcrumb">
+      <nav className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500" aria-label="Breadcrumb">
         <Link to="/" className="hover:text-brand-600 transition">Home</Link>
         <ChevronRight className="w-3.5 h-3.5" />
         <Link to="/shop" className="hover:text-brand-600 transition">Shop</Link>
+        {categoryBreadcrumbs.map((crumb, idx) => {
+          const path = `/shop/${categoryBreadcrumbs.slice(0, idx + 1).map((b) => b.slug).join('/')}`;
+          return (
+            <React.Fragment key={crumb._id}>
+              <ChevronRight className="w-3.5 h-3.5" />
+              <Link to={path} className="hover:text-brand-600 transition">
+                {crumb.name}
+              </Link>
+            </React.Fragment>
+          );
+        })}
         <ChevronRight className="w-3.5 h-3.5" />
-        <span className="text-slate-800 dark:text-slate-200 font-semibold truncate max-w-xs">{product.name}</span>
+        <span className="text-slate-800 dark:text-slate-200 font-semibold truncate max-w-full sm:max-w-xs">{product.name}</span>
       </nav>
 
       {/* Main Grid */}
@@ -134,7 +185,8 @@ export const ProductDetail: React.FC = () => {
           >
             <motion.img
               key={activeImage}
-              src={activeImage}
+              src={getImageUrl(activeImage)}
+              loading="lazy"
               alt={product.name}
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -167,7 +219,7 @@ export const ProductDetail: React.FC = () => {
                       : 'border-slate-200 dark:border-slate-800 hover:border-slate-400'
                   }`}
                 >
-                  <img src={img} alt={`Thumb ${idx + 1}`} className="w-full h-full object-contain" />
+                  <img src={getImageUrl(img)} alt={`Thumb ${idx + 1}`} loading="lazy" className="w-full h-full object-contain" />
                 </button>
               ))}
             </div>
@@ -236,26 +288,26 @@ export const ProductDetail: React.FC = () => {
           </div>
 
           {/* Qty + CTA - Sticky Mobile Bottom Bar */}
-          <div className="fixed md:relative bottom-0 md:bottom-auto left-0 right-0 z-[80] bg-white/95 dark:bg-slate-900/95 md:bg-transparent backdrop-blur-2xl md:backdrop-blur-none border-t border-slate-200/80 dark:border-slate-800/80 md:border-none p-3 sm:p-4 md:p-0 flex flex-row items-center gap-2 sm:gap-3 md:pt-1 shadow-[0_-10px_30px_rgba(0,0,0,0.12)] md:shadow-none pb-safe">
+          <div className="fixed md:relative bottom-0 md:bottom-auto left-0 right-0 z-[80] w-full max-w-full bg-white/95 dark:bg-slate-900/95 md:bg-transparent backdrop-blur-2xl md:backdrop-blur-none border-t border-slate-200/80 dark:border-slate-800/80 md:border-none px-3 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:px-4 sm:pt-4 sm:pb-[calc(1rem+env(safe-area-inset-bottom,0px))] md:p-0 md:pb-0 flex flex-row items-center gap-2 sm:gap-3 md:pt-1 shadow-[0_-10px_30px_rgba(0,0,0,0.12)] md:shadow-none">
             {/* Price on mobile sticky bar */}
-            <div className="flex flex-col md:hidden shrink-0 pr-1">
+            <div className="flex flex-col md:hidden shrink-0 pr-0.5 sm:pr-1">
               <span className="text-[10px] text-slate-400 font-semibold leading-tight">Total</span>
-              <span className="text-base font-black text-slate-900 dark:text-white leading-tight">
+              <span className="text-base font-black text-slate-900 dark:text-white leading-tight whitespace-nowrap">
                 ₹{(product.sellingPrice * quantity).toLocaleString('en-IN')}
               </span>
             </div>
 
-            <div className="flex items-center border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="flex items-center shrink-0 border border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
               <button
                 onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                className="w-10 h-12 text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition text-lg"
+                className="w-8 h-11 sm:w-9 md:w-10 md:h-12 text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition text-base md:text-lg flex items-center justify-center"
               >
                 −
               </button>
-              <span className="w-10 text-center text-sm font-bold text-slate-900 dark:text-white">{quantity}</span>
+              <span className="w-7 sm:w-8 md:w-10 text-center text-sm font-bold text-slate-900 dark:text-white">{quantity}</span>
               <button
                 onClick={() => setQuantity(Math.min(product.stock, quantity + 1))}
-                className="w-10 h-12 text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition text-lg"
+                className="w-8 h-11 sm:w-9 md:w-10 md:h-12 text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition text-base md:text-lg flex items-center justify-center"
               >
                 +
               </button>
@@ -263,7 +315,7 @@ export const ProductDetail: React.FC = () => {
 
             <button
               onClick={() => toggleWishlist(product)}
-              className={`p-3.5 rounded-xl border flex items-center justify-center transition active:scale-95 shadow-sm ${
+              className={`h-11 w-11 md:h-auto md:w-auto md:p-3.5 shrink-0 rounded-xl border flex items-center justify-center transition active:scale-95 shadow-sm ${
                 isWishlisted(product._id)
                   ? 'border-rose-300 bg-rose-50 dark:bg-rose-950/40 text-rose-600'
                   : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 bg-slate-50 dark:bg-slate-800/40 text-slate-600 dark:text-slate-300'
@@ -276,20 +328,21 @@ export const ProductDetail: React.FC = () => {
             <button
               onClick={handleAddToCart}
               disabled={product.stock <= 0}
-              className={`flex-1 w-full font-bold py-3.5 px-6 rounded-xl shadow-lg flex items-center justify-center gap-2 transition active:scale-95 ${
+              className={`flex-1 min-w-0 h-11 md:h-auto md:py-3.5 px-3 sm:px-5 md:px-6 font-bold text-sm md:text-base rounded-xl shadow-lg flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap transition active:scale-95 ${
                 added
                   ? 'bg-emerald-500 hover:bg-emerald-400 text-white shadow-emerald-500/20'
                   : 'bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-500 hover:to-brand-600 text-white shadow-brand-600/25 disabled:from-slate-400 disabled:to-slate-400'
               }`}
             >
-              {added ? <CheckCircle2 className="w-5 h-5" /> : <ShoppingCart className="w-5 h-5" />}
-              <span>{added ? '✓ Added to Cart!' : 'Add to Cart'}</span>
+              {added ? <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" /> : <ShoppingCart className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />}
+              <span className="md:hidden whitespace-nowrap">{added ? 'Added' : 'Add'}</span>
+              <span className="hidden md:inline whitespace-nowrap">{added ? '✓ Added to Cart!' : 'Add to Cart'}</span>
             </button>
           </div>
 
           {/* WhatsApp Order */}
           <a
-            href={`https://wa.me/919876543210?text=Hi! I want to order: ${product.name} (₹${product.sellingPrice.toLocaleString('en-IN')})`}
+            href={`https://wa.me/9170103 32353?text=Hi! I want to order: ${product.name} (₹${product.sellingPrice.toLocaleString('en-IN')})`}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center justify-center gap-2 w-full border-2 border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold py-3 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition"
@@ -319,7 +372,7 @@ export const ProductDetail: React.FC = () => {
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`flex-1 text-sm font-bold py-4 px-6 transition relative ${
+              className={`flex-1 min-w-0 text-sm font-bold py-4 px-1.5 sm:px-6 text-center leading-tight transition relative ${
                 activeTab === tab
                   ? 'text-brand-600 dark:text-brand-400'
                   : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -340,9 +393,9 @@ export const ProductDetail: React.FC = () => {
           {activeTab === 'specs' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {Object.entries(product.specifications || {}).map(([key, val]) => (
-                <div key={key} className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl text-xs">
+                <div key={key} className="flex items-center justify-between gap-3 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl text-xs">
                   <span className="font-semibold text-slate-500 dark:text-slate-400">{key}</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200 text-right max-w-[55%]">{val as string}</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 text-right max-w-[55%] break-words">{val as string}</span>
                 </div>
               ))}
             </div>
@@ -371,9 +424,9 @@ export const ProductDetail: React.FC = () => {
             <div className="space-y-4">
               <div className="flex items-start gap-3 p-4 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800">
                 <ShieldCheck className="w-6 h-6 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                <div>
+                <div className="min-w-0">
                   <h4 className="font-bold text-emerald-800 dark:text-emerald-300 text-sm">Warranty & Return Policy</h4>
-                  <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-1">{product.warranty || "Standard Manufacturer Warranty"}</p>
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-1 break-words">{product.warranty || "Standard Manufacturer Warranty"}</p>
                 </div>
               </div>
               <div className="text-sm text-slate-600 dark:text-slate-300 space-y-2 leading-relaxed">

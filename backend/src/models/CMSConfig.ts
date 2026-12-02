@@ -34,6 +34,7 @@ export interface ICMSConfig extends Document {
     couponCode?: string;
     discountTag?: string;
     countdownHours?: number;
+    startTime?: Date;
     endTime?: Date;
     features?: string[];
     warpSettings?: {
@@ -58,6 +59,7 @@ export interface ICMSConfig extends Document {
     dealPrice: number;
     discountPercentage: number;
     image: string;
+    startTime?: Date;
     endTime?: Date;
     ctaText: string;
     ctaLink: string;
@@ -127,6 +129,7 @@ const CMSConfigSchema: Schema = new Schema(
       couponCode: { type: String, default: "QUICK500" },
       discountTag: { type: String, default: "FLAT ₹500 OFF" },
       countdownHours: { type: Number, default: 24 },
+      startTime: { type: Date },
       endTime: { type: Date },
       features: { type: [String], default: ["Free Onsite Inspection", "Same-Day Dispatch Across India", "2 Years Official Warranty"] },
       warpSettings: {
@@ -151,6 +154,7 @@ const CMSConfigSchema: Schema = new Schema(
       dealPrice: { type: Number, default: 2499 },
       discountPercentage: { type: Number, default: 50 },
       image: { type: String, default: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?auto=format&fit=crop&q=80&w=600' },
+      startTime: { type: Date },
       endTime: { type: Date },
       ctaText: { type: String, default: 'Grab the Deal' },
       ctaLink: { type: String, default: '/shop' },

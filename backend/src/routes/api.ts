@@ -17,6 +17,7 @@ import {
   getProducts,
   getProductBySlug,
   getProductById,
+  validateCartItems,
   searchSuggestions,
   createProduct,
   updateProduct,
@@ -63,6 +64,8 @@ import {
   upload,
   uploadProductImages,
   deleteProductImage,
+  getPresignedUploadUrl,
+  listImageAssets,
 } from '../controllers/uploadController';
 import {
   createRazorpayOrder,
@@ -74,17 +77,26 @@ import { subscribeEmail } from '../controllers/subscriberController';
 import { validate, registerSchema, loginSchema, createOrderSchema } from '../utils/validators';
 import {
   getAdminDashboardStats,
-  adminGetCategories,
-  adminCreateCategory,
-  adminUpdateCategory,
-  adminDeleteCategory,
   adminGetCustomers,
   adminExportOrders,
   adminExportCustomers,
   getCMSConfig,
   updateCMSConfig,
 } from '../controllers/adminController';
-import Category from '../models/Category';
+import {
+  getCategories,
+  getCategoryTree,
+  resolveCategoryPath,
+  getCategoryBySlug,
+  getCategoryById,
+  adminGetCategories,
+  adminCreateCategory,
+  adminUpdateCategory,
+  adminToggleCategoryStatus,
+  adminReorderCategory,
+  adminMoveCategory,
+  adminDeleteCategory,
+} from '../controllers/categoryController';
 
 const router = Router();
 
@@ -175,6 +187,7 @@ router.put('/addresses/:addressId/default', protect, setDefaultAddress);
 // ── Product Storefront Routes ─────────────────────────────────────────────────
 
 router.get('/products', getProducts);
+router.post('/products/validate-cart', validateCartItems);
 router.get('/products/search', searchSuggestions);
 router.get('/products/id/:id', getProductById);
 router.get('/products/:slug', getProductBySlug);
@@ -186,14 +199,11 @@ router.post('/reviews', protect, createReview);
 
 // ── Categories ────────────────────────────────────────────────────────────────
 
-router.get('/categories', async (_req, res) => {
-  try {
-    const categories = await Category.find({ status: 'active' });
-    res.json({ success: true, categories });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-});
+router.get('/categories', getCategories);
+router.get('/categories/tree', getCategoryTree);
+router.get('/categories/resolve', resolveCategoryPath);
+router.get('/categories/slug/:slug', getCategoryBySlug);
+router.get('/categories/:id', getCategoryById);
 
 // ── Coupons ───────────────────────────────────────────────────────────────────
 
@@ -234,9 +244,13 @@ router.put('/admin/products/bulk/shipping', protect, requireRole('admin'), bulkU
 router.put('/admin/products/bulk/cod', protect, requireRole('admin'), bulkUpdateCOD);
 router.put('/admin/products/bulk/delivery-charge', protect, requireRole('admin'), bulkUpdateDeliveryCharge);
 
-// Image uploads (admin only)
+// Image uploads & asset library (admin/staff)
+router.get('/assets', protect, requireRole('admin', 'staff'), listImageAssets);
+router.get('/admin/assets', protect, requireRole('admin', 'staff'), listImageAssets);
 router.post('/admin/upload', protect, requireRole('admin'), adminUploadLimiter, upload.array('images', 10), uploadProductImages);
+router.post('/admin/upload/presign', protect, requireRole('admin'), adminUploadLimiter, getPresignedUploadUrl);
 router.delete('/admin/upload/:filename', protect, requireRole('admin'), deleteProductImage);
+router.delete('/admin/upload', protect, requireRole('admin'), deleteProductImage);
 
 // Orders (admin and staff)
 router.get('/admin/orders', protect, requireRole('admin', 'staff'), getAllOrders);
@@ -256,6 +270,9 @@ router.delete('/admin/coupons/:id', protect, requireRole('admin'), deleteCoupon)
 router.get('/admin/categories', protect, requireRole('admin'), adminGetCategories);
 router.post('/admin/categories', protect, requireRole('admin'), adminCreateCategory);
 router.put('/admin/categories/:id', protect, requireRole('admin'), adminUpdateCategory);
+router.patch('/admin/categories/:id/status', protect, requireRole('admin'), adminToggleCategoryStatus);
+router.patch('/admin/categories/:id/order', protect, requireRole('admin'), adminReorderCategory);
+router.patch('/admin/categories/:id/move', protect, requireRole('admin'), adminMoveCategory);
 router.delete('/admin/categories/:id', protect, requireRole('admin'), adminDeleteCategory);
 
 // CMS (admin only)

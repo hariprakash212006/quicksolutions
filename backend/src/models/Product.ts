@@ -1,7 +1,7 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IProductVariant {
-  label: string;   // e.g. "2MP" or "White"
+  label: string; // e.g. "2MP" or "White"
   sku: string;
   stock: number;
   mrp: number;
@@ -13,8 +13,7 @@ export interface IProduct extends Document {
   name: string;
   slug: string;
   SKU: string;
-  category: mongoose.Types.ObjectId;
-  subcategory?: string;
+  categoryId: mongoose.Types.ObjectId;
   brand: string;
   mrp: number;
   sellingPrice: number;
@@ -69,8 +68,7 @@ const ProductSchema: Schema = new Schema(
     name: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, index: true },
     SKU: { type: String, required: true, unique: true, index: true },
-    category: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
-    subcategory: { type: String },
+    categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
     brand: { type: String, required: true, index: true },
     mrp: { type: Number, required: true },
     sellingPrice: { type: Number, required: true, index: true },
@@ -110,14 +108,40 @@ const ProductSchema: Schema = new Schema(
     averageRating: { type: Number, default: 0 },
     numOfReviews: { type: Number, default: 0 },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    toJSON: {
+      virtuals: true,
+      transform: (_doc, ret: Record<string, any>) => {
+        // Expose category as an alias for categoryId for backward compatibility with older views
+        if (!ret.categoryId && ret.category) {
+          ret.categoryId = ret.category;
+        }
+        if (ret.categoryId && !ret.category) {
+          ret.category = ret.categoryId;
+        }
+        return ret;
+      },
+    },
+  }
 );
+
+// Support legacy payload field `category` mapped onto `categoryId` during validation
+ProductSchema.pre('validate', function (next) {
+  const p = this as any;
+  if (!p.categoryId && p.get('category')) {
+    p.categoryId = p.get('category');
+  }
+  next();
+});
 
 // Auto-compute discount % before save
 ProductSchema.pre('save', function (next) {
   const p = this as any;
   if (p.mrp > 0 && p.sellingPrice < p.mrp) {
     p.discount = Math.round(((p.mrp - p.sellingPrice) / p.mrp) * 100);
+  } else {
+    p.discount = 0;
   }
   next();
 });

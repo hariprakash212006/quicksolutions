@@ -8,6 +8,13 @@ import User from '../models/User';
 import Coupon from '../models/Coupon';
 import CMSConfig from '../models/CMSConfig';
 import { escapeRegex } from '../utils/security';
+import { deleteAssetsIfUnused } from '../services/imageAssetService';
+import {
+  computeDiscountPercentage,
+  evaluateDealWindow,
+  parseTimestampMs,
+  validateDealConfigPayload,
+} from '../utils/dealUtils';
 
 // Dashboard Analytics
 export const getAdminDashboardStats = async (req: Request, res: Response): Promise<void> => {
@@ -62,11 +69,11 @@ export const adminCreateProduct = async (req: Request, res: Response): Promise<v
   try {
     if (mongoose.connection.readyState !== 1) {
       // Mock Fallback when MongoDB is offline
-      const categoryId = req.body.category || '66c000000000000000000001';
+      const categoryId = req.body.categoryId || req.body.category || '66c000000000000000000001';
       const mockProduct = {
         _id: 'mock_prod_' + Date.now(),
         ...req.body,
-        category: categoryId,
+        categoryId,
         averageRating: 4.8,
         numOfReviews: 0,
         status: 'published',
@@ -76,13 +83,20 @@ export const adminCreateProduct = async (req: Request, res: Response): Promise<v
       return;
     }
 
-    // Auto-assign category if missing or empty string
-    if (!req.body.category) {
-      const defaultCategory = await Category.findOne();
-      if (defaultCategory) req.body.category = defaultCategory._id;
+    const body = { ...req.body };
+    if (!body.categoryId && body.category) {
+      body.categoryId = body.category;
+    }
+    delete body.category;
+    delete body.subcategory;
+
+    // Auto-assign active category if missing or empty string
+    if (!body.categoryId) {
+      const defaultCategory = await Category.findOne({ active: true });
+      if (defaultCategory) body.categoryId = defaultCategory._id;
     }
 
-    const product = await Product.create(req.body);
+    const product = await Product.create(body);
     res.status(201).json({ success: true, product });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
@@ -96,11 +110,37 @@ export const adminUpdateProduct = async (req: Request, res: Response): Promise<v
       return;
     }
 
-    const product = await Product.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const existing = await Product.findById(req.params.id);
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Product not found' });
+      return;
+    }
+
+    const body = { ...req.body };
+    if (!body.categoryId && body.category) {
+      body.categoryId = body.category;
+    }
+    delete body.category;
+    delete body.subcategory;
+
+    const oldImages = [...(existing.images || [])];
+    const product = await Product.findByIdAndUpdate(req.params.id, body, { new: true, runValidators: true });
     if (!product) {
       res.status(404).json({ success: false, message: 'Product not found' });
       return;
     }
+
+    // Safely delete removed R2 images only if no other entity references them
+    if (req.body.images && Array.isArray(req.body.images)) {
+      const newImageSet = new Set(product.images);
+      const removedImages = oldImages.filter((img) => !newImageSet.has(img));
+      if (removedImages.length > 0) {
+        deleteAssetsIfUnused(removedImages).catch((err) =>
+          console.error('[Admin Update Product] Failed to delete removed R2 images:', err)
+        );
+      }
+    }
+
     res.json({ success: true, product });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
@@ -119,6 +159,14 @@ export const adminDeleteProduct = async (req: Request, res: Response): Promise<v
       res.status(404).json({ success: false, message: 'Product not found' });
       return;
     }
+
+    // Clean up R2 images after MongoDB document is deleted (only if unused elsewhere)
+    if (product.images && product.images.length > 0) {
+      deleteAssetsIfUnused(product.images).catch((err) =>
+        console.error('[Admin Delete Product] Failed to clean up R2 images:', err)
+      );
+    }
+
     res.json({ success: true, message: 'Product deleted successfully' });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
@@ -172,47 +220,6 @@ export const adminUpdateOrderStatus = async (req: Request, res: Response): Promi
 
     await order.save();
     res.json({ success: true, order });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// Admin Categories
-export const adminGetCategories = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const categories = await Category.find().sort({ name: 1 });
-    res.json({ success: true, categories });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const adminCreateCategory = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const category = await Category.create(req.body);
-    res.status(201).json({ success: true, category });
-  } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
-  }
-};
-
-export const adminUpdateCategory = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const category = await Category.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!category) {
-      res.status(404).json({ success: false, message: 'Category not found' });
-      return;
-    }
-    res.json({ success: true, category });
-  } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
-  }
-};
-
-export const adminDeleteCategory = async (req: Request, res: Response): Promise<void> => {
-  try {
-    await Category.findByIdAndDelete(req.params.id);
-    res.json({ success: true, message: 'Category deleted successfully' });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -304,8 +311,21 @@ let inMemoryCMS = {
 
 export const getCMSConfig = async (req: Request, res: Response): Promise<void> => {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    const nowMs = Date.now();
+
     if (mongoose.connection.readyState !== 1) {
-      res.json({ success: true, cms: inMemoryCMS });
+      res.json({
+        success: true,
+        serverTime: nowMs,
+        serverTimeISO: new Date(nowMs).toISOString(),
+        cms: inMemoryCMS,
+        dealStatus: evaluateDealWindow(inMemoryCMS.dealOfTheDay as any, nowMs),
+        promoStatus: evaluateDealWindow(inMemoryCMS.promoBanner as any, nowMs),
+      });
       return;
     }
 
@@ -313,7 +333,14 @@ export const getCMSConfig = async (req: Request, res: Response): Promise<void> =
     if (!cms) {
       cms = await CMSConfig.create(inMemoryCMS);
     }
-    res.json({ success: true, cms });
+    res.json({
+      success: true,
+      serverTime: nowMs,
+      serverTimeISO: new Date(nowMs).toISOString(),
+      cms,
+      dealStatus: evaluateDealWindow(cms.dealOfTheDay as any, nowMs),
+      promoStatus: evaluateDealWindow(cms.promoBanner as any, nowMs),
+    });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -321,19 +348,96 @@ export const getCMSConfig = async (req: Request, res: Response): Promise<void> =
 
 export const updateCMSConfig = async (req: Request, res: Response): Promise<void> => {
   try {
+    const body = { ...req.body };
+
+    // Validate Deal of the Day & Promo Banner schedules/pricing
+    if (body.dealOfTheDay) {
+      const dealErr = validateDealConfigPayload('Deal of the Day', body.dealOfTheDay);
+      if (dealErr) {
+        res.status(400).json({ success: false, message: dealErr });
+        return;
+      }
+      const startMs = parseTimestampMs(body.dealOfTheDay.startTime);
+      const endMs = parseTimestampMs(body.dealOfTheDay.endTime);
+      const orig = Number(body.dealOfTheDay.originalPrice);
+      const dp = Number(body.dealOfTheDay.dealPrice);
+      body.dealOfTheDay = {
+        ...body.dealOfTheDay,
+        startTime: startMs !== null && !Number.isNaN(startMs) ? new Date(startMs) : undefined,
+        endTime: endMs !== null && !Number.isNaN(endMs) ? new Date(endMs) : undefined,
+        discountPercentage:
+          Number.isFinite(orig) && Number.isFinite(dp) && orig > 0
+            ? computeDiscountPercentage(orig, dp)
+            : body.dealOfTheDay.discountPercentage,
+      };
+    }
+
+    if (body.promoBanner) {
+      const promoErr = validateDealConfigPayload('Promotional Banner', body.promoBanner);
+      if (promoErr) {
+        res.status(400).json({ success: false, message: promoErr });
+        return;
+      }
+      const startMs = parseTimestampMs(body.promoBanner.startTime);
+      const endMs = parseTimestampMs(body.promoBanner.endTime);
+      body.promoBanner = {
+        ...body.promoBanner,
+        startTime: startMs !== null && !Number.isNaN(startMs) ? new Date(startMs) : undefined,
+        endTime: endMs !== null && !Number.isNaN(endMs) ? new Date(endMs) : undefined,
+      };
+    }
+
+    const nowMs = Date.now();
+
     if (mongoose.connection.readyState !== 1) {
-      inMemoryCMS = { ...inMemoryCMS, ...req.body };
-      res.json({ success: true, cms: inMemoryCMS });
+      inMemoryCMS = { ...inMemoryCMS, ...body };
+      res.json({
+        success: true,
+        serverTime: nowMs,
+        cms: inMemoryCMS,
+        dealStatus: evaluateDealWindow(inMemoryCMS.dealOfTheDay as any, nowMs),
+        promoStatus: evaluateDealWindow(inMemoryCMS.promoBanner as any, nowMs),
+      });
       return;
     }
 
     let cms = await CMSConfig.findOne();
+    const oldCmsImages: string[] = [];
     if (cms) {
-      cms = await CMSConfig.findByIdAndUpdate(cms._id, req.body, { new: true });
+      for (const hb of cms.heroBanners || []) {
+        if (hb?.image) oldCmsImages.push(hb.image);
+      }
+      if (cms.promoBanner?.image) oldCmsImages.push(cms.promoBanner.image);
+      if (cms.dealOfTheDay?.image) oldCmsImages.push(cms.dealOfTheDay.image);
+
+      cms = await CMSConfig.findByIdAndUpdate(cms._id, body, { new: true });
     } else {
-      cms = await CMSConfig.create(req.body);
+      cms = await CMSConfig.create(body);
     }
-    res.json({ success: true, cms });
+
+    if (cms && oldCmsImages.length > 0) {
+      const currentSet = new Set<string>();
+      for (const hb of cms.heroBanners || []) {
+        if (hb?.image) currentSet.add(hb.image);
+      }
+      if (cms.promoBanner?.image) currentSet.add(cms.promoBanner.image);
+      if (cms.dealOfTheDay?.image) currentSet.add(cms.dealOfTheDay.image);
+
+      const removedCmsImages = oldCmsImages.filter((img) => !currentSet.has(img));
+      if (removedCmsImages.length > 0) {
+        deleteAssetsIfUnused(removedCmsImages).catch((err) =>
+          console.error('[CMS Update] Failed to clean up unused R2 images:', err)
+        );
+      }
+    }
+
+    res.json({
+      success: true,
+      serverTime: nowMs,
+      cms,
+      dealStatus: evaluateDealWindow(cms?.dealOfTheDay as any, nowMs),
+      promoStatus: evaluateDealWindow(cms?.promoBanner as any, nowMs),
+    });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
   }

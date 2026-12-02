@@ -1,10 +1,22 @@
+export interface CategoryImage {
+  url: string;
+  publicId?: string;
+}
+
 export interface Category {
   _id: string;
   name: string;
   slug: string;
+  parentId: string | null;
   description?: string;
-  image?: string;
+  image?: CategoryImage | string;
+  sortOrder: number;
+  active: boolean;
   status: 'active' | 'inactive';
+  productCount?: number;
+  children?: Category[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Product {
@@ -12,12 +24,22 @@ export interface Product {
   name: string;
   slug: string;
   SKU: string;
-  category: Category | string;
-  subcategory?: string;
+  categoryId?: Category | string;
+  category?: Category | string;
   brand: string;
   mrp: number;
   sellingPrice: number;
+  regularSellingPrice?: number;
   discount: number;
+  dealInfo?: {
+    active: boolean;
+    badge: string;
+    startTime?: string;
+    endTime: string;
+    dealPrice: number;
+    originalPrice: number;
+    discountPercentage: number;
+  };
   gst: number;
   hsn: string;
   stock: number;
@@ -146,8 +168,25 @@ export interface CMSConfig {
     couponCode?: string;
     discountTag?: string;
     countdownHours?: number;
+    startTime?: string;
     endTime?: string;
     features?: string[];
+  };
+  dealOfTheDay?: {
+    active: boolean;
+    badge: string;
+    title: string;
+    subtitle: string;
+    productId?: string;
+    productSlug?: string;
+    originalPrice: number;
+    dealPrice: number;
+    discountPercentage: number;
+    image: string;
+    startTime?: string;
+    endTime?: string;
+    ctaText: string;
+    ctaLink: string;
   };
   trustPoints: Array<{
     icon: string;

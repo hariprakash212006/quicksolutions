@@ -10,6 +10,16 @@ import { ProductCard } from '../components/product/ProductCard';
 import { DealOfTheDay } from '../components/home/DealOfTheDay';
 import axios from 'axios';
 import type { Product, CMSConfig } from '../types';
+import { extractImageUrl, getImageUrl } from '../utils/imageUrl';
+import {
+  calculateCountdown,
+  DEALS_UPDATED_EVENT,
+  evaluateDealWindow,
+  getAuthoritativeNowMs,
+  notifyDealsUpdated,
+  syncServerTime,
+  type CountdownBreakdown,
+} from '../utils/dealUtils';
 
 /* ─────────────── Animated Counter ─────────────── */
 const Counter: React.FC<{ to: number; suffix?: string }> = ({ to, suffix = '' }) => {
@@ -72,6 +82,7 @@ const SkeletonCard: React.FC = () => (
 /* ─────────────── Real-Time Interactive Promo Banner ─────────────── */
 interface PromoBannerProps {
   banner: {
+    active?: boolean;
     badge?: string;
     title?: string;
     description?: string;
@@ -80,6 +91,8 @@ interface PromoBannerProps {
     ctaLink?: string;
     couponCode?: string;
     discountTag?: string;
+    startTime?: string | Date;
+    endTime?: string | Date;
     features?: string[];
   };
   phone?: string;
@@ -87,30 +100,74 @@ interface PromoBannerProps {
 
 const RealtimePromoBanner: React.FC<PromoBannerProps> = ({ banner, phone }) => {
   const [copied, setCopied] = useState(false);
-  const [timeLeft, setTimeLeft] = useState({ hours: 8, minutes: 45, seconds: 30 });
+  const [timeLeft, setTimeLeft] = useState<CountdownBreakdown>({
+    totalMs: 0,
+    days: 0,
+    hours: 0,
+    minutes: 0,
+    seconds: 0,
+    expired: true,
+  });
+  const [isBannerLive, setIsBannerLive] = useState(false);
 
   useEffect(() => {
-    const getRemaining = () => {
-      const now = new Date();
-      const endOfDay = new Date();
-      endOfDay.setHours(23, 59, 59, 999);
-      const diff = Math.max(0, endOfDay.getTime() - now.getTime());
-      const hours = Math.floor(diff / (1000 * 60 * 60));
-      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-      const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-      return { hours, minutes, seconds };
+    let wasActive = false;
+
+    const tick = () => {
+      const nowMs = getAuthoritativeNowMs();
+      const evalResult = evaluateDealWindow(banner, nowMs);
+
+      if (!evalResult.isActive || evalResult.endMs === null) {
+        setIsBannerLive(false);
+        setTimeLeft({ totalMs: 0, days: 0, hours: 0, minutes: 0, seconds: 0, expired: true });
+        if (wasActive) {
+          wasActive = false;
+          notifyDealsUpdated();
+        }
+        return evalResult.status === 'upcoming';
+      }
+
+      wasActive = true;
+      setIsBannerLive(true);
+      const next = calculateCountdown(evalResult.endMs, nowMs);
+      setTimeLeft(next);
+      if (next.expired) {
+        setIsBannerLive(false);
+        wasActive = false;
+        notifyDealsUpdated();
+        return false;
+      }
+      return true;
     };
 
-    setTimeLeft(getRemaining());
+    const shouldContinue = tick();
+    if (!shouldContinue) return;
+
     const timer = setInterval(() => {
-      setTimeLeft(getRemaining());
+      const keepGoing = tick();
+      if (!keepGoing) {
+        clearInterval(timer);
+      }
     }, 1000);
-    return () => clearInterval(timer);
-  }, []);
+
+    const handleVisibilityRecalc = () => {
+      if (document.visibilityState === 'visible') {
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityRecalc);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityRecalc);
+    };
+  }, [banner]);
+
+  if (!isBannerLive || timeLeft.expired) return null;
 
   const couponCode = banner.couponCode || 'QUICK500';
   const discountTag = banner.discountTag || 'FLAT ₹500 OFF';
-  const whatsappNumber = (phone || '919876543210').replace(/\D/g, '');
+  const whatsappNumber = (phone || '91 70103 32353').replace(/\D/g, '');
 
   const handleCopy = () => {
     navigator.clipboard.writeText(couponCode);
@@ -217,18 +274,27 @@ const RealtimePromoBanner: React.FC<PromoBannerProps> = ({ banner, phone }) => {
                 <Clock className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
                 <span>Offer Expires Today In:</span>
               </div>
-              <div className="flex items-center gap-2 font-mono text-white">
-                <div className="bg-black/50 border border-white/10 px-3 py-1.5 rounded-xl text-center min-w-[58px]">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 font-mono text-white">
+                {timeLeft.days > 0 && (
+                  <>
+                    <div className="bg-black/50 border border-white/10 px-2.5 sm:px-3 py-1.5 rounded-xl text-center min-w-[52px] sm:min-w-[58px]">
+                      <span className="text-lg font-black text-white">{pad(timeLeft.days)}</span>
+                      <p className="text-[9px] uppercase font-sans text-slate-400">Days</p>
+                    </div>
+                    <span className="font-bold text-slate-500 text-lg">:</span>
+                  </>
+                )}
+                <div className="bg-black/50 border border-white/10 px-2.5 sm:px-3 py-1.5 rounded-xl text-center min-w-[52px] sm:min-w-[58px]">
                   <span className="text-lg font-black text-white">{pad(timeLeft.hours)}</span>
                   <p className="text-[9px] uppercase font-sans text-slate-400">Hours</p>
                 </div>
                 <span className="font-bold text-slate-500 text-lg">:</span>
-                <div className="bg-black/50 border border-white/10 px-3 py-1.5 rounded-xl text-center min-w-[58px]">
+                <div className="bg-black/50 border border-white/10 px-2.5 sm:px-3 py-1.5 rounded-xl text-center min-w-[52px] sm:min-w-[58px]">
                   <span className="text-lg font-black text-white">{pad(timeLeft.minutes)}</span>
                   <p className="text-[9px] uppercase font-sans text-slate-400">Mins</p>
                 </div>
                 <span className="font-bold text-slate-500 text-lg">:</span>
-                <div className="bg-black/50 border border-white/10 px-3 py-1.5 rounded-xl text-center min-w-[58px]">
+                <div className="bg-black/50 border border-white/10 px-2.5 sm:px-3 py-1.5 rounded-xl text-center min-w-[52px] sm:min-w-[58px]">
                   <span className="text-lg font-black text-amber-400">{pad(timeLeft.seconds)}</span>
                   <p className="text-[9px] uppercase font-sans text-slate-400">Secs</p>
                 </div>
@@ -265,7 +331,7 @@ const RealtimePromoBanner: React.FC<PromoBannerProps> = ({ banner, phone }) => {
               {/* Image Preview with Discount Ribbon */}
               <div className="relative rounded-2xl overflow-hidden aspect-[4/3] bg-slate-900 border border-white/10 group">
                 <img
-                  src={banner.image || 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80'}
+                  src={getImageUrl(banner.image) || 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80'}
                   alt={banner.title || 'Promo Offer'}
                   className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                   loading="lazy"
@@ -332,16 +398,19 @@ export const Home: React.FC = () => {
   useEffect(() => {
     const loadHomeData = async () => {
       try {
+        const cacheBust = { _t: Date.now() };
         const [featRes, bestRes, cmsRes, catRes] = await Promise.all([
-          axios.get('/api/products?featured=true&limit=4'),
-          axios.get('/api/products?bestSeller=true&limit=4'),
-          axios.get('/api/cms'),
-          axios.get('/api/categories'),
+          axios.get('/api/products?featured=true&limit=4', { params: cacheBust }),
+          axios.get('/api/products?bestSeller=true&limit=4', { params: cacheBust }),
+          axios.get('/api/cms', { params: cacheBust }),
+          axios.get('/api/categories/tree'),
         ]);
+        const serverTs = cmsRes.data?.serverTime || featRes.data?.serverTime || bestRes.data?.serverTime;
+        if (serverTs) syncServerTime(serverTs);
         if (featRes.data.success) setFeaturedProducts(featRes.data.products);
         if (bestRes.data.success) setBestSellers(bestRes.data.products);
         if (cmsRes.data.success) setCms(cmsRes.data.cms);
-        if (catRes.data.success) setDbCategories(catRes.data.categories);
+        if (catRes.data.success) setDbCategories(catRes.data.tree || catRes.data.categories || []);
       } catch (err) {
         console.error(err);
       } finally {
@@ -349,6 +418,17 @@ export const Home: React.FC = () => {
       }
     };
     loadHomeData();
+
+    const handleDealsChanged = () => loadHomeData();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') loadHomeData();
+    };
+    window.addEventListener(DEALS_UPDATED_EVENT, handleDealsChanged);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener(DEALS_UPDATED_EVENT, handleDealsChanged);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   const heroBanner = cms?.heroBanners[0] || {
@@ -359,96 +439,43 @@ export const Home: React.FC = () => {
     ctaLink: '/shop',
   };
 
-  const fallbackCategories = [
-    {
-      slug: 'cctv-security',
-      to: '/shop?category=cctv-security',
-      icon: <Camera className="w-8 h-8" />,
-      label: 'CCTV & Security',
-      sub: 'Browse Cameras',
-      image: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80',
-      accent: 'bg-cyan-500',
-    },
-    {
-      slug: 'water-purifiers-ro',
-      to: '/shop?category=water-purifiers-ro',
-      icon: <Droplets className="w-8 h-8" />,
-      label: 'RO Purifiers',
-      sub: 'Browse Purifiers',
-      image: 'https://images.unsplash.com/photo-1548839140-29a749e1bc4e?w=800&auto=format&fit=crop&q=80',
-      accent: 'bg-blue-500',
-    },
-    {
-      slug: 'dvr-nvr-systems',
-      to: '/shop?category=dvr-nvr-systems',
-      icon: <HardDrive className="w-8 h-8" />,
-      label: 'DVR & NVR',
-      sub: 'Browse Recorders',
-      image: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&auto=format&fit=crop&q=80',
-      accent: 'bg-purple-500',
-    },
-    {
-      slug: 'solar-panels',
-      to: '/shop?category=solar-panels',
-      icon: <Sun className="w-8 h-8" />,
-      label: 'Solar Panels',
-      sub: 'Rooftop & Power',
-      image: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80',
-      accent: 'bg-yellow-500',
-    },
-    {
-      slug: 'accessories',
-      to: '/shop?category=accessories',
-      icon: <ShieldCheck className="w-8 h-8" />,
-      label: 'Accessories',
-      sub: 'Cables & Spares',
-      image: 'https://images.unsplash.com/photo-1597733336794-12d05021d510?w=800&auto=format&fit=crop&q=80',
-      accent: 'bg-amber-500',
-    },
-    {
-      slug: 'installation-services',
-      to: '/shop?category=installation-services',
-      icon: <Wrench className="w-8 h-8" />,
-      label: 'Installation',
-      sub: 'Book Service',
-      image: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=800&auto=format&fit=crop&q=80',
-      accent: 'bg-emerald-500',
-    },
-  ];
-
-  const getCategoryMeta = (slug: string) => {
-    switch (slug) {
-      case 'cctv-security':
-        return { icon: <Camera className="w-8 h-8" />, sub: 'Browse Cameras', accent: 'bg-cyan-500', defaultImg: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80' };
-      case 'water-purifiers-ro':
-        return { icon: <Droplets className="w-8 h-8" />, sub: 'Browse Purifiers', accent: 'bg-blue-500', defaultImg: 'https://images.unsplash.com/photo-1548839140-29a749e1bc4e?w=800&auto=format&fit=crop&q=80' };
-      case 'dvr-nvr-systems':
-        return { icon: <HardDrive className="w-8 h-8" />, sub: 'Browse Recorders', accent: 'bg-purple-500', defaultImg: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&auto=format&fit=crop&q=80' };
-      case 'accessories':
-        return { icon: <ShieldCheck className="w-8 h-8" />, sub: 'Cables & Spares', accent: 'bg-amber-500', defaultImg: 'https://images.unsplash.com/photo-1597733336794-12d05021d510?w=800&auto=format&fit=crop&q=80' };
-      case 'installation-services':
-        return { icon: <Wrench className="w-8 h-8" />, sub: 'Book Service', accent: 'bg-emerald-500', defaultImg: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=800&auto=format&fit=crop&q=80' };
-      case 'solar-panels':
-        return { icon: <Sun className="w-8 h-8" />, sub: 'Rooftop & Power', accent: 'bg-yellow-500', defaultImg: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80' };
-      default:
-        return { icon: <Camera className="w-8 h-8" />, sub: 'Explore Products', accent: 'bg-brand-600', defaultImg: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80' };
+  const getCategoryMeta = (slug: string, idx: number) => {
+    const accents = ['bg-cyan-500', 'bg-blue-500', 'bg-purple-500', 'bg-yellow-500', 'bg-emerald-500', 'bg-amber-500'];
+    const accent = accents[idx % accents.length];
+    if (slug.includes('cctv') || slug.includes('camera')) {
+      return { icon: <Camera className="w-8 h-8" />, sub: 'Browse Cameras', accent: 'bg-cyan-500', defaultImg: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80' };
     }
+    if (slug.includes('ro') || slug.includes('water')) {
+      return { icon: <Droplets className="w-8 h-8" />, sub: 'Browse Purifiers', accent: 'bg-blue-500', defaultImg: 'https://images.unsplash.com/photo-1548839140-29a749e1bc4e?w=800&auto=format&fit=crop&q=80' };
+    }
+    if (slug.includes('biometric') || slug.includes('access')) {
+      return { icon: <ShieldCheck className="w-8 h-8" />, sub: 'Access Systems', accent: 'bg-purple-500', defaultImg: 'https://images.unsplash.com/photo-1558002038-1055907df827?w=800&auto=format&fit=crop&q=80' };
+    }
+    if (slug.includes('ups') || slug.includes('inverter') || slug.includes('solar')) {
+      return { icon: <Sun className="w-8 h-8" />, sub: 'Power Backup', accent: 'bg-yellow-500', defaultImg: 'https://images.unsplash.com/photo-1559302504-64aae6ca6b6d?w=800&auto=format&fit=crop&q=80' };
+    }
+    if (slug.includes('batter')) {
+      return { icon: <Zap className="w-8 h-8" />, sub: 'Tubular & SMF', accent: 'bg-emerald-500', defaultImg: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80' };
+    }
+    if (slug.includes('dvr') || slug.includes('nvr')) {
+      return { icon: <HardDrive className="w-8 h-8" />, sub: 'Browse Recorders', accent: 'bg-purple-500', defaultImg: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&auto=format&fit=crop&q=80' };
+    }
+    return { icon: <Wrench className="w-8 h-8" />, sub: 'Explore Products', accent, defaultImg: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80' };
   };
 
-  const categories = (dbCategories && dbCategories.length > 0)
-    ? dbCategories.map((c) => {
-        const meta = getCategoryMeta(c.slug);
-        return {
-          slug: c.slug,
-          to: `/shop?category=${c.slug}`,
-          label: c.name,
-          image: c.image || meta.defaultImg,
-          icon: meta.icon,
-          sub: meta.sub,
-          accent: meta.accent,
-        };
-      })
-    : fallbackCategories;
+  const categories = (dbCategories || []).map((c, idx) => {
+    const meta = getCategoryMeta(c.slug, idx);
+    const img = extractImageUrl(c.image);
+    return {
+      slug: c.slug,
+      to: `/shop/${c.slug}`,
+      label: c.name,
+      image: img || meta.defaultImg,
+      icon: meta.icon,
+      sub: c.children?.length ? `${c.children.length} Categories` : meta.sub,
+      accent: meta.accent,
+    };
+  });
 
   return (
     <div className="space-y-24 pb-24">
@@ -457,7 +484,8 @@ export const Home: React.FC = () => {
       <section className="relative min-h-[520px] sm:h-[85vh] sm:min-h-[600px] py-14 sm:py-0 flex items-center justify-center overflow-hidden bg-slate-900">
         <motion.div style={{ y: heroY, opacity: heroOpacity }} className="absolute inset-0 z-0">
           <img
-            src={heroBanner.image}
+            src={getImageUrl(heroBanner.image)}
+            loading="lazy"
             alt="Hero Background"
             className="w-full h-full object-cover opacity-70"
           />
@@ -510,7 +538,7 @@ export const Home: React.FC = () => {
                 </span>
               </Link>
               <a
-                href={`https://wa.me/${cms?.businessInfo?.phone?.replace(/\D/g, '') || '919876543210'}`}
+                href={`https://wa.me/${cms?.businessInfo?.phone?.replace(/\D/g, '') || '91 70103 32353'}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center justify-center gap-2.5 sm:gap-3 bg-slate-800/80 hover:bg-slate-700/80 text-white font-bold px-6 sm:px-8 py-3.5 sm:py-4 rounded-full transition-all border border-slate-700 backdrop-blur-md hover:border-emerald-500 hover:text-emerald-400 text-center"
@@ -628,7 +656,7 @@ export const Home: React.FC = () => {
                 className="group relative h-48 sm:h-64 md:h-72 rounded-2xl sm:rounded-3xl overflow-hidden flex flex-col justify-end bg-slate-900 text-white shadow-soft hover:shadow-premium transition-all duration-500 block"
               >
                 <img
-                  src={cat.image}
+                  src={getImageUrl(cat.image)}
                   alt={cat.label}
                   loading="lazy"
                   decoding="async"
@@ -777,7 +805,7 @@ export const Home: React.FC = () => {
 
       {/* ── Floating WhatsApp Button (Desktop) ── */}
       <a
-        href={`https://wa.me/${cms?.businessInfo?.phone?.replace(/\D/g, '') || '919876543210'}`}
+        href={`https://wa.me/${cms?.businessInfo?.phone?.replace(/\D/g, '') || '91 70103 32353'}`}
         target="_blank"
         rel="noopener noreferrer"
         className="hidden md:flex fixed bottom-6 right-6 z-[90] items-center justify-center w-14 h-14 bg-emerald-500 hover:bg-emerald-400 text-white rounded-full shadow-premium transition-transform hover:scale-110 active:scale-95 group"

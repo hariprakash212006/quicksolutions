@@ -10,7 +10,7 @@ import rateLimit from 'express-rate-limit';
 import { connectDB } from './config/db';
 import apiRoutes from './routes/api';
 import { errorMiddleware } from './middleware/errorMiddleware';
-import { seedDatabase, syncCategoryImages } from './utils/seeder';
+import { seedDatabase, syncCategoryHierarchy } from './utils/seeder';
 import { startAbandonedCartJob } from './jobs/abandonedCartJob';
 
 import { xssSanitizeMiddleware } from './utils/security';
@@ -47,8 +47,17 @@ app.use(
           'https://checkout.razorpay.com',
           'https://accounts.google.com',
           'https://www.googleapis.com',
+          'https://api.cloudinary.com',
         ],
-        imgSrc: ["'self'", 'data:', 'blob:', 'https://images.unsplash.com', 'https://*.googleusercontent.com'],
+        imgSrc: [
+          "'self'",
+          'data:',
+          'blob:',
+          'https:',
+          'https://res.cloudinary.com',
+          'https://images.unsplash.com',
+          'https://*.googleusercontent.com',
+        ],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         objectSrc: ["'none'"],
@@ -141,7 +150,7 @@ app.use(errorMiddleware);
 const startServer = async () => {
   await connectDB(); // Fail fast if DB unreachable
   await seedDatabase();
-  await syncCategoryImages();
+  await syncCategoryHierarchy();
 
   app.listen(PORT, () => {
     console.log(`\n🚀 Quick Solutions For U API v2.0`);

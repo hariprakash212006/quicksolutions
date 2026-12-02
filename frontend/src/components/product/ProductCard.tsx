@@ -1,10 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ShoppingCart, Eye, Heart, Check, AlertTriangle } from 'lucide-react';
 import type { Product } from '../../types';
 import { useCart } from '../../context/CartContext';
 import { useWishlist } from '../../context/WishlistContext';
 import { Link } from 'react-router-dom';
+import { getImageUrl } from '../../utils/imageUrl';
+import {
+  computeDiscountPercentage,
+  evaluateDealWindow,
+  getAuthoritativeNowMs,
+  notifyDealsUpdated,
+} from '../../utils/dealUtils';
 
 interface ProductCardProps {
   product: Product;
@@ -14,12 +21,45 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const { addToCart } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
   const [added, setAdded] = useState(false);
+  const [dealExpired, setDealExpired] = useState(false);
   const wishlisted = isWishlisted(product._id);
-  
+
+  useEffect(() => {
+    setDealExpired(false);
+    if (!product.dealInfo?.active || !product.dealInfo.endTime) return;
+    const check = () => {
+      const evalRes = evaluateDealWindow(product.dealInfo, getAuthoritativeNowMs());
+      if (!evalRes.isActive) {
+        setDealExpired(true);
+        notifyDealsUpdated();
+        return false;
+      }
+      return true;
+    };
+    if (!check()) return;
+    const timer = setInterval(() => {
+      if (!check()) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [product._id, product.dealInfo]);
+
+  const effectivePrice =
+    dealExpired && product.regularSellingPrice !== undefined
+      ? product.regularSellingPrice
+      : product.sellingPrice;
+  const effectiveDiscount =
+    dealExpired && product.regularSellingPrice !== undefined
+      ? computeDiscountPercentage(product.mrp, product.regularSellingPrice)
+      : product.discount;
 
   const handleAddToCart = (e: React.MouseEvent) => {
     e.preventDefault();
-    addToCart(product, 1);
+    addToCart(
+      dealExpired && product.regularSellingPrice !== undefined
+        ? { ...product, sellingPrice: effectivePrice, discount: effectiveDiscount, dealInfo: undefined }
+        : product,
+      1
+    );
     setAdded(true);
     setTimeout(() => setAdded(false), 2000);
   };
@@ -36,16 +76,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       {/* Image Container */}
       <div className="relative aspect-[4/3] sm:aspect-square overflow-hidden bg-slate-50/50 dark:bg-slate-800/30 p-3 sm:p-6 flex items-center justify-center">
         <img
-          src={product.images[0]}
+          src={getImageUrl(product.images?.[0])}
           alt={product.name}
+          loading="lazy"
           className="w-full h-full object-contain mix-blend-multiply dark:mix-blend-normal group-hover:scale-110 transition-transform duration-700 ease-out"
         />
 
         {/* Top Badges */}
         <div className="absolute top-2 sm:top-4 left-2 sm:left-4 flex flex-col gap-1 sm:gap-2 z-10">
-          {product.discount > 0 && (
+          {effectiveDiscount > 0 && (
             <span className="bg-brand-500 text-white text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-md shadow-sm tracking-wide">
-              -{product.discount}%
+              -{effectiveDiscount}%
             </span>
           )}
           {product.bestSeller && (
@@ -99,13 +140,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
         <div className="pt-2 sm:pt-4 mt-auto flex items-end justify-between relative">
           <div className="flex flex-col">
-            {product.mrp > product.sellingPrice && (
+            {product.mrp > effectivePrice && (
               <span className="text-[10px] sm:text-xs text-slate-400 dark:text-slate-500 line-through font-medium">
                 ₹{product.mrp.toLocaleString('en-IN')}
               </span>
             )}
             <span className="text-base sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-              ₹{product.sellingPrice.toLocaleString('en-IN')}
+              ₹{effectivePrice.toLocaleString('en-IN')}
             </span>
           </div>
 

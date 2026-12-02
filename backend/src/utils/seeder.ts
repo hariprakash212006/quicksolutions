@@ -4,12 +4,237 @@ dotenv.config();
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import User from '../models/User';
-import Category from '../models/Category';
+import Category, { normalizeCategoryImage } from '../models/Category';
 import Product from '../models/Product';
 import Coupon from '../models/Coupon';
-import CMSConfig from '../models/CMSConfig';
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/quicksolutionsforu';
+interface SeedCategoryNode {
+  name: string;
+  slug: string;
+  description: string;
+  image: string;
+  sortOrder: number;
+  children?: SeedCategoryNode[];
+}
+
+const INITIAL_CATEGORY_TREE: SeedCategoryNode[] = [
+  {
+    name: 'CCTV Camera',
+    slug: 'cctv-camera',
+    description: 'Complete range of HD, IP, Wi-Fi, 4G & Solar CCTV surveillance cameras & recorders',
+    image: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80',
+    sortOrder: 1,
+    children: [
+      {
+        name: 'CP PLUS',
+        slug: 'cp-plus',
+        description: 'CP PLUS HD, IP cameras, DVRs, NVRs & 4G/Solar surveillance systems',
+        image: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80',
+        sortOrder: 1,
+        children: [
+          {
+            name: 'CP PLUS Cameras',
+            slug: 'cp-plus-cameras',
+            description: 'CP PLUS Dome, Bullet, Guard+ Full-Color & IP surveillance cameras',
+            image: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 1,
+          },
+          {
+            name: 'DVR / NVR',
+            slug: 'cp-plus-dvr-nvr',
+            description: 'CP PLUS 4, 8, 16 & 32 Channel Digital & Network Video Recorders',
+            image: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 2,
+          },
+          {
+            name: '4G / Solar Cameras',
+            slug: 'cp-plus-4g-solar-cameras',
+            description: 'CP PLUS 4G SIM & Solar-powered wireless outdoor security cameras',
+            image: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 3,
+          },
+        ],
+      },
+      {
+        name: 'HIKVISION',
+        slug: 'hikvision',
+        description: 'Hikvision ColorVu, AcuSense, DVR/NVR & PTZ surveillance solutions',
+        image: 'https://images.unsplash.com/photo-1580894732444-8ecded7900cd?w=800&auto=format&fit=crop&q=80',
+        sortOrder: 2,
+        children: [
+          {
+            name: 'HIKVISION Cameras',
+            slug: 'hikvision-cameras',
+            description: 'Hikvision ColorVu, AcuSense & Turbo HD Dome and Bullet cameras',
+            image: 'https://images.unsplash.com/photo-1580894732444-8ecded7900cd?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 1,
+          },
+          {
+            name: 'DVR / NVR',
+            slug: 'hikvision-dvr-nvr',
+            description: 'Hikvision AcuSense DVR & 4K NVR recorders',
+            image: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 2,
+          },
+          {
+            name: 'PTZ / 4G / Solar Cameras',
+            slug: 'hikvision-ptz-4g-solar-cameras',
+            description: 'Hikvision Speed Dome PTZ, 4G SIM & Solar surveillance cameras',
+            image: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 3,
+          },
+        ],
+      },
+      {
+        name: 'Dahua',
+        slug: 'dahua',
+        description: 'Dahua Full-Color, WizSense cameras, XVR/NVR & wireless solutions',
+        image: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80',
+        sortOrder: 3,
+        children: [
+          {
+            name: 'Dahua Cameras',
+            slug: 'dahua-cameras',
+            description: 'Dahua HDCVI, WizSense & Full-Color IP security cameras',
+            image: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 1,
+          },
+          {
+            name: 'DVR / NVR',
+            slug: 'dahua-dvr-nvr',
+            description: 'Dahua XVR Penta-brid DVRs & WizSense NVRs',
+            image: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 2,
+          },
+          {
+            name: '4G / Solar Cameras',
+            slug: 'dahua-4g-solar-cameras',
+            description: 'Dahua 4G & Solar off-grid wireless cameras',
+            image: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 3,
+          },
+        ],
+      },
+      {
+        name: 'UNV',
+        slug: 'unv',
+        description: 'Uniview (UNV) IP cameras, NVR recorders & outdoor solar kits',
+        image: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80',
+        sortOrder: 4,
+        children: [
+          {
+            name: 'UNV Cameras',
+            slug: 'unv-cameras',
+            description: 'UNV LightHunter & ColorHunter IP security cameras',
+            image: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 1,
+          },
+          {
+            name: 'DVR / NVR',
+            slug: 'unv-dvr-nvr',
+            description: 'UNV Ultra 265 Network Video Recorders & XVR systems',
+            image: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 2,
+          },
+          {
+            name: '4G / Solar Cameras',
+            slug: 'unv-4g-solar-cameras',
+            description: 'UNV 4G LTE & Solar battery surveillance cameras',
+            image: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80',
+            sortOrder: 3,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    name: 'RO Water Purifiers',
+    slug: 'ro-water-purifiers',
+    description: 'Domestic & commercial RO + UV + UF + Alkaline water purifiers, spares & dispensers',
+    image: 'https://images.unsplash.com/photo-1548839140-29a749e1bc4e?w=800&auto=format&fit=crop&q=80',
+    sortOrder: 2,
+    children: [
+      {
+        name: 'RO Purifiers',
+        slug: 'ro-purifiers',
+        description: 'Multi-stage RO + UV + UF + Copper Alkaline water purifiers',
+        image: 'https://images.unsplash.com/photo-1527661591475-527312dd65f5?w=800&auto=format&fit=crop&q=80',
+        sortOrder: 1,
+      },
+      {
+        name: 'RO Spares',
+        slug: 'ro-spares',
+        description: 'RO Membranes, Booster Pumps, Sediment/Carbon Filters, SMPS & Inline Kits',
+        image: 'https://images.unsplash.com/photo-1597733336794-12d05021d510?w=800&auto=format&fit=crop&q=80',
+        sortOrder: 2,
+      },
+      {
+        name: 'Water Dispenser',
+        slug: 'water-dispenser',
+        description: 'Hot, Cold & Normal Water Dispensers for homes & offices',
+        image: 'https://images.unsplash.com/photo-1548839140-29a749e1bc4e?w=800&auto=format&fit=crop&q=80',
+        sortOrder: 3,
+      },
+    ],
+  },
+  {
+    name: 'Biometric & Access Control',
+    slug: 'biometric-access-control',
+    description: 'Fingerprint, Face Recognition Attendance & Door Access Control Terminals',
+    image: 'https://images.unsplash.com/photo-1558002038-1055907df827?w=800&auto=format&fit=crop&q=80',
+    sortOrder: 3,
+    children: [
+      {
+        name: 'Hikvision Biometric',
+        slug: 'hikvision-biometric',
+        description: 'Hikvision Face, Fingerprint & RFID Attendance & Access Control Systems',
+        image: 'https://images.unsplash.com/photo-1558002038-1055907df827?w=800&auto=format&fit=crop&q=80',
+        sortOrder: 1,
+      },
+    ],
+  },
+  {
+    name: 'UPS Inverters',
+    slug: 'ups-inverters',
+    description: 'Home & Commercial Sine-Wave UPS, Solar Inverters & Power Backup Systems',
+    image: 'https://images.unsplash.com/photo-1559302504-64aae6ca6b6d?w=800&auto=format&fit=crop&q=80',
+    sortOrder: 4,
+  },
+  {
+    name: 'Batteries',
+    slug: 'batteries',
+    description: 'Tall Tubular Inverter Batteries, Solar Batteries & SMF Backup Batteries',
+    image: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80',
+    sortOrder: 5,
+  },
+];
+
+async function insertTreeNodes(
+  nodes: SeedCategoryNode[],
+  parentId: mongoose.Types.ObjectId | null = null,
+  slugMap: Record<string, any> = {}
+): Promise<Record<string, any>> {
+  for (const node of nodes) {
+    let doc = await Category.findOne({ slug: node.slug });
+    if (!doc) {
+      doc = await Category.create({
+        name: node.name,
+        slug: node.slug,
+        parentId,
+        description: node.description,
+        image: { url: node.image, publicId: '' },
+        sortOrder: node.sortOrder,
+        active: true,
+        status: 'active',
+      });
+    }
+    slugMap[node.slug] = doc;
+    if (node.children && node.children.length > 0) {
+      await insertTreeNodes(node.children, doc._id as mongoose.Types.ObjectId, slugMap);
+    }
+  }
+  return slugMap;
+}
 
 export const seedDatabase = async () => {
   try {
@@ -27,7 +252,7 @@ export const seedDatabase = async () => {
     const userPassword = await bcrypt.hash('Customer@123', 10);
 
     await User.deleteMany({});
-    const admin = await User.create({
+    await User.create({
       name: 'Quick Solutions Admin',
       email: 'admin@quicksolutionsforu.in',
       password: adminPassword,
@@ -66,64 +291,18 @@ export const seedDatabase = async () => {
       ],
     });
 
-    // 2. Categories
+    // 2. Hierarchical Categories
     await Category.deleteMany({});
-    const cctvCat = await Category.create({
-      name: 'CCTV & Security Cameras',
-      slug: 'cctv-security',
-      description: 'High-definition 4K, Smart IP, Dome, Bullet & Wireless Wi-Fi Security Cameras',
-      image: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80',
-      status: 'active',
-    });
+    const catMap = await insertTreeNodes(INITIAL_CATEGORY_TREE);
 
-    const dvrCat = await Category.create({
-      name: 'DVR / NVR Systems',
-      slug: 'dvr-nvr-systems',
-      description: '4, 8, 16 & 32 Channel Ultra-HD Digital & Network Video Recorders',
-      image: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
-      status: 'active',
-    });
-
-    const roCat = await Category.create({
-      name: 'Water Purifiers & RO Systems',
-      slug: 'water-purifiers-ro',
-      description: 'Multi-stage RO + UV + UF + Copper Alkaline mineral water purifiers',
-      image: 'https://images.unsplash.com/photo-1527661591475-527312dd65f5?w=600&auto=format&fit=crop&q=80',
-      status: 'active',
-    });
-
-    const accCat = await Category.create({
-      name: 'Security & RO Accessories',
-      slug: 'accessories',
-      description: 'CCTV Power Supplies, Cables, Hard Drives, RO Filters & Membranes',
-      image: 'https://images.unsplash.com/photo-1588508065123-287b28e013da?w=600&auto=format&fit=crop&q=80',
-      status: 'active',
-    });
-
-    const serviceCat = await Category.create({
-      name: 'Installation & AMC Services',
-      slug: 'installation-services',
-      description: 'Doorstep CCTV cabling setup, RO filter servicing & Annual Maintenance Contracts',
-      image: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=600&auto=format&fit=crop&q=80',
-      status: 'active',
-    });
-
-    const solarCat = await Category.create({
-      name: 'Solar Panels & Systems',
-      slug: 'solar-panels',
-      description: 'Monocrystalline & Polycrystalline Solar Panels, On-Grid/Off-Grid Inverters & Rooftop Solar Kits',
-      image: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=600&auto=format&fit=crop&q=80',
-      status: 'active',
-    });
-
-    // 3. Products
+    // 3. Products (using categoryId pointing to leaf categories)
     await Product.deleteMany({});
     await Product.create([
       {
         name: 'CP Plus 5MP Smart Full-Color Night Vision Bullet Camera',
         slug: 'cp-plus-5mp-smart-full-color-bullet-camera',
         SKU: 'CP-UNC-TA50L2-V2',
-        category: cctvCat._id,
+        categoryId: catMap['cp-plus-cameras']._id,
         brand: 'CP Plus',
         mrp: 4500,
         sellingPrice: 2850,
@@ -162,7 +341,7 @@ export const seedDatabase = async () => {
         name: 'Hikvision AcuSense 4MP ColorVu Outdoor Dome IP Camera',
         slug: 'hikvision-acusense-4mp-colorvu-dome-camera',
         SKU: 'DS-2CD2147G2-USU',
-        category: cctvCat._id,
+        categoryId: catMap['hikvision-cameras']._id,
         brand: 'Hikvision',
         mrp: 6800,
         sellingPrice: 4299,
@@ -198,7 +377,7 @@ export const seedDatabase = async () => {
         name: 'CP Plus 8 Channel 1080P Full HD DVR (Digital Video Recorder)',
         slug: 'cp-plus-8-channel-1080p-full-hd-dvr',
         SKU: 'CP-UVR-0801E1-CS',
-        category: dvrCat._id,
+        categoryId: catMap['cp-plus-dvr-nvr']._id,
         brand: 'CP Plus',
         mrp: 5500,
         sellingPrice: 3499,
@@ -234,7 +413,7 @@ export const seedDatabase = async () => {
         name: 'Aqua Fresh Grand 14-Stage RO + UV + UF + Copper Alkaline Water Purifier',
         slug: 'aqua-fresh-grand-14-stage-ro-purifier',
         SKU: 'AF-GRAND-COPPER-RO',
-        category: roCat._id,
+        categoryId: catMap['ro-purifiers']._id,
         brand: 'Aqua Fresh',
         mrp: 14500,
         sellingPrice: 6999,
@@ -268,121 +447,10 @@ export const seedDatabase = async () => {
         numOfReviews: 53,
       },
       {
-        name: 'Seagate SkyHawk 2TB Surveillance Hard Drive (ST2000VX015)',
-        slug: 'seagate-skyhawk-2tb-surveillance-hard-drive',
-        SKU: 'ST2000VX015',
-        category: accCat._id,
-        brand: 'Seagate',
-        mrp: 6200,
-        sellingPrice: 4799,
-        discount: 22,
-        gst: 18,
-        hsn: '84717020',
-        stock: 40,
-        lowStockThreshold: 8,
-        images: [
-          'https://images.unsplash.com/photo-1588508065123-287b28e013da?w=800&auto=format&fit=crop&q=80',
-        ],
-        shortDescription: 'Engineered specifically for 24x7 DVR/NVR surveillance workloads with ImagePerfect firmware.',
-        description:
-          'Built for always-on 24/7 video security systems. SkyHawk ImagePerfect firmware minimizes dropped frames and downtime while supporting up to 64 HD cameras.',
-        specifications: {
-          Capacity: '2 TB',
-          FormFactor: '3.5-inch SATA 6Gb/s',
-          Workload: '180 TB/year workload rating',
-          Cache: '256 MB',
-        },
-        features: [
-          'Optimized for 24/7 DVR & NVR Recording',
-          'Supports up to 64 simultaneous HD cameras',
-          '3-Year Rescue Data Recovery Services included',
-        ],
-        warranty: '3 Years Seagate Warranty',
-        featured: false,
-        bestSeller: true,
-        averageRating: 4.9,
-        numOfReviews: 88,
-      },
-      {
-        name: 'Complete 4-Camera CCTV Cabling & Doorstep Installation Package',
-        slug: '4-camera-cctv-installation-service-package',
-        SKU: 'SVC-CCTV-4CAM-INST',
-        category: serviceCat._id,
-        brand: 'Quick Solutions Service',
-        mrp: 3500,
-        sellingPrice: 1999,
-        discount: 42,
-        gst: 18,
-        hsn: '9987',
-        stock: 99,
-        lowStockThreshold: 10,
-        images: [
-          'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=800&auto=format&fit=crop&q=80',
-        ],
-        shortDescription: 'Professional mounting, BNC connector wiring, DVR configuration & mobile app remote setup.',
-        description:
-          'Get your complete 4-camera security system installed by certified technicians. Includes camera physical mounting, cable clipping/casing, power adapter connections, DVR setup, and mobile phone remote view configuration.',
-        specifications: {
-          Coverage: 'Up to 4 Cameras & 1 DVR unit',
-          Inclusions: 'Mounting, BNC & DC connector crimping, Router mobile sync',
-          Technician: 'Certified Field Engineers',
-          ServiceArea: 'Delhi, Noida, Gurgaon, Ghaziabad & Faridabad',
-        },
-        features: [
-          'Doorstep professional service within 24 hours',
-          'Clean cabling and channel casing setup',
-          'Live mobile application pairing on your Android/iPhone',
-        ],
-        warranty: '30 Days Service Guarantee',
-        featured: true,
-        bestSeller: false,
-        averageRating: 4.9,
-        numOfReviews: 15,
-      },
-      {
-        name: 'Waaree 550W Mono PERC Half-Cut Solar Panel',
-        slug: 'waaree-550w-mono-perc-solar-panel',
-        SKU: 'WR-550-MONO-HC',
-        category: solarCat._id,
-        brand: 'Waaree',
-        mrp: 18500,
-        sellingPrice: 14999,
-        discount: 19,
-        gst: 5,
-        hsn: '85414011',
-        stock: 25,
-        lowStockThreshold: 5,
-        images: [
-          'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80',
-        ],
-        shortDescription: '550W Mono PERC Half-Cut cells with 21.5% efficiency, ideal for residential & commercial rooftop installations.',
-        description:
-          'Waaree 550W Mono PERC solar panel features half-cut cell technology for superior shade tolerance and higher energy yield. BIS certified, IEC 61215 & IEC 61730 compliant. Perfect for on-grid and off-grid rooftop solar systems.',
-        specifications: {
-          'Rated Power': '550 Wp',
-          'Cell Type': 'Mono PERC Half-Cut (144 Cells)',
-          'Efficiency': '21.5%',
-          'Dimensions': '2278 × 1134 × 35 mm',
-          'Weight': '28.5 kg',
-          'Warranty': '25 Years Linear Performance Warranty',
-        },
-        features: [
-          'Half-cut cell technology for better shade performance',
-          'Anti-PID, Salt Mist & Ammonia resistant',
-          'BIS Certified (IS/IEC 61215 & 61730)',
-          'Suitable for On-Grid & Off-Grid installations',
-        ],
-        warranty: '12 Years Product Warranty + 25 Years Performance Warranty',
-        featured: true,
-        bestSeller: true,
-        averageRating: 4.8,
-        numOfReviews: 34,
-      },
-      {
         name: 'Luminous 3KW On-Grid Solar Inverter with Wi-Fi Monitoring',
         slug: 'luminous-3kw-on-grid-solar-inverter',
         SKU: 'LUM-3KW-ONGRID',
-        category: solarCat._id,
+        categoryId: catMap['ups-inverters']._id,
         brand: 'Luminous',
         mrp: 42000,
         sellingPrice: 32999,
@@ -396,20 +464,18 @@ export const seedDatabase = async () => {
         ],
         shortDescription: '3KW single-phase grid-tied solar inverter with built-in Wi-Fi for real-time generation monitoring via app.',
         description:
-          'Luminous NXI 3KW On-Grid Solar Inverter converts DC power from solar panels to AC for home use with net-metering support. Features dual MPPT tracking, IP65 outdoor rating, and built-in Wi-Fi for real-time monitoring through the Luminous Solar app.',
+          'Luminous NXI 3KW On-Grid Solar Inverter converts DC power from solar panels to AC for home use with net-metering support. Features dual MPPT tracking, IP65 outdoor rating, and built-in Wi-Fi.',
         specifications: {
           'Rated Power': '3 KW',
           'Input Voltage Range': '80V – 500V DC',
           'MPPT Channels': '2 MPPT with 1 string each',
-          'Efficiency': '97.6% Peak',
-          'Protection': 'IP65 Outdoor Rated',
-          'Monitoring': 'Built-in Wi-Fi, Luminous Solar App',
+          Efficiency: '97.6% Peak',
+          Protection: 'IP65 Outdoor Rated',
         },
         features: [
           'Dual MPPT for maximum energy harvest',
           'Net metering compatible — sell excess power to grid',
           'IP65 weatherproof for outdoor installation',
-          'Real-time monitoring via Luminous Solar mobile app',
         ],
         warranty: '5 Years Comprehensive Warranty',
         featured: true,
@@ -447,64 +513,112 @@ export const seedDatabase = async () => {
   }
 };
 
-export const syncCategoryImages = async () => {
+/**
+ * Ensures initial hierarchical categories exist and migrates legacy flat category/product schemas safely
+ * without overwriting admin customizations on subsequent restarts.
+ */
+export const syncCategoryHierarchy = async () => {
   try {
-    const categoryUpdates = [
-      {
-        slug: 'cctv-security',
-        name: 'CCTV & Security Cameras',
-        image: 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&auto=format&fit=crop&q=80',
-        description: 'High-definition 4K, Smart IP, Dome, Bullet & Wireless Wi-Fi Security Cameras',
-      },
-      {
-        slug: 'water-purifiers-ro',
-        name: 'Water Purifiers & RO Systems',
-        image: 'https://images.unsplash.com/photo-1548839140-29a749e1bc4e?w=800&auto=format&fit=crop&q=80',
-        description: 'Multi-stage RO + UV + UF + Copper Alkaline mineral water purifiers',
-      },
-      {
-        slug: 'dvr-nvr-systems',
-        name: 'DVR / NVR Systems',
-        image: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&auto=format&fit=crop&q=80',
-        description: '4, 8, 16 & 32 Channel Ultra-HD Digital & Network Video Recorders',
-      },
-      {
-        slug: 'accessories',
-        name: 'Security & RO Accessories',
-        image: 'https://images.unsplash.com/photo-1597733336794-12d05021d510?w=800&auto=format&fit=crop&q=80',
-        description: 'CCTV Power Supplies, Cables, Hard Drives, RO Filters & Membranes',
-      },
-      {
-        slug: 'installation-services',
-        name: 'Installation & AMC Services',
-        image: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=800&auto=format&fit=crop&q=80',
-        description: 'Doorstep CCTV cabling setup, RO filter servicing & Annual Maintenance Contracts',
-      },
-      {
-        slug: 'solar-panels',
-        name: 'Solar Panels & Systems',
-        image: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?w=800&auto=format&fit=crop&q=80',
-        description: 'Monocrystalline & Polycrystalline Solar Panels, On-Grid/Off-Grid Inverters & Rooftop Solar Kits',
-      },
-    ];
+    // 1. Normalize any legacy Category fields (string image -> { url, publicId }, status -> active)
+    const existingCats = await Category.find().lean();
+    for (const c of existingCats) {
+      const needsImageNorm = typeof (c as any).image === 'string' || !(c as any).image;
+      const needsActiveSync = (c as any).active === undefined;
+      const needsParentSync = (c as any).parentId === undefined;
 
-    for (const cat of categoryUpdates) {
-      await Category.findOneAndUpdate(
-        { slug: cat.slug },
-        { 
-          $set: { 
-            name: cat.name, 
-            image: cat.image, 
-            description: cat.description,
-            status: 'active' 
-          } 
-        },
-        { upsert: true, new: true }
-      );
+      if (needsImageNorm || needsActiveSync || needsParentSync) {
+        const active = (c as any).active !== undefined ? Boolean((c as any).active) : (c as any).status !== 'inactive';
+        await Category.updateOne(
+          { _id: c._id },
+          {
+            $set: {
+              image: normalizeCategoryImage((c as any).image),
+              active,
+              status: active ? 'active' : 'inactive',
+              parentId: (c as any).parentId ?? null,
+              sortOrder: typeof (c as any).sortOrder === 'number' ? (c as any).sortOrder : 0,
+            },
+          }
+        );
+      }
     }
-    console.log('[Categories] Verified and synced authentic category images in database.');
+
+    // 2. Migrate any legacy products using `category` field -> `categoryId` (and unset `subcategory`/`category`)
+    const legacyProducts = await Product.collection
+      .find({
+        $or: [{ categoryId: { $exists: false } }, { categoryId: null }],
+        category: { $exists: true },
+      })
+      .toArray();
+
+    if (legacyProducts.length > 0) {
+      for (const lp of legacyProducts) {
+        await Product.collection.updateOne(
+          { _id: lp._id },
+          {
+            $set: { categoryId: lp.category },
+            $unset: { category: '', subcategory: '' },
+          }
+        );
+      }
+      console.log(`[Categories] Migrated ${legacyProducts.length} product(s) to categoryId.`);
+    }
+
+    // 3. Seed hierarchical tree if no hierarchical categories exist yet
+    const hasHierarchy = await Category.exists({
+      $or: [{ slug: 'cctv-camera' }, { parentId: { $ne: null } }],
+    });
+
+    if (!hasHierarchy) {
+      console.log('[Categories] Seeding initial Quick Solutions hierarchical category tree...');
+      const catMap = await insertTreeNodes(INITIAL_CATEGORY_TREE);
+
+      // Remap products from old 6 flat seed categories if present
+      const legacySlugMap: Record<string, string> = {
+        'cctv-security': 'cctv-camera',
+        'dvr-nvr-systems': 'cp-plus-dvr-nvr',
+        'water-purifiers-ro': 'ro-purifiers',
+        'accessories': 'ro-spares',
+        'installation-services': 'cctv-camera',
+        'solar-panels': 'ups-inverters',
+      };
+
+      for (const [oldSlug, newSlug] of Object.entries(legacySlugMap)) {
+        const oldCat = await Category.findOne({ slug: oldSlug }).lean();
+        if (oldCat && catMap[newSlug]) {
+          // Smart brand-aware remapping for CCTV cameras/DVRs
+          if (oldSlug === 'cctv-security') {
+            await Product.updateMany(
+              { $or: [{ categoryId: oldCat._id }, { category: oldCat._id }], brand: /hikvision/i },
+              { $set: { categoryId: catMap['hikvision-cameras']._id } }
+            );
+            await Product.updateMany(
+              { $or: [{ categoryId: oldCat._id }, { category: oldCat._id }], brand: /cp\s*plus/i },
+              { $set: { categoryId: catMap['cp-plus-cameras']._id } }
+            );
+            await Product.updateMany(
+              { $or: [{ categoryId: oldCat._id }, { category: oldCat._id }], brand: /dahua/i },
+              { $set: { categoryId: catMap['dahua-cameras']._id } }
+            );
+            await Product.updateMany(
+              { $or: [{ categoryId: oldCat._id }, { category: oldCat._id }], brand: /unv/i },
+              { $set: { categoryId: catMap['unv-cameras']._id } }
+            );
+          }
+
+          await Product.updateMany(
+            { $or: [{ categoryId: oldCat._id }, { category: oldCat._id }] },
+            { $set: { categoryId: catMap[newSlug]._id }, $unset: { category: '', subcategory: '' } }
+          );
+
+          // Remove old flat placeholder category now that products are mapped
+          await Category.deleteOne({ _id: oldCat._id });
+        }
+      }
+
+      console.log('[Categories] Initial category hierarchy seeded successfully.');
+    }
   } catch (err) {
     console.error('[Categories] Sync error:', err);
   }
 };
-

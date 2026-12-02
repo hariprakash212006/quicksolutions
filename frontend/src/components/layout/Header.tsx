@@ -3,7 +3,7 @@ import { NavLink, Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
   Search, ShoppingCart, User as UserIcon, Sun, Moon, Phone,
   ShieldCheck, Menu, X, ChevronDown, Camera, HardDrive,
-  Droplets, Wrench, Package, ChevronRight, Zap, Heart
+  Droplets, Package, ChevronRight, Zap, Heart
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
@@ -11,7 +11,8 @@ import { useWishlist } from '../../context/WishlistContext';
 import { useTheme } from '../../context/ThemeContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
-import type { Product } from '../../types';
+import type { Product, Category } from '../../types';
+import { extractImageUrl, getImageUrl } from '../../utils/imageUrl';
 
 export const Header: React.FC = () => {
   const { user } = useAuth();
@@ -26,10 +27,13 @@ export const Header: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [cms, setCms] = useState<any>(null);
+  const [categoryTree, setCategoryTree] = useState<Category[]>([]);
   const [searchFocused, setSearchFocused] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
+  const desktopInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchRef = useRef<HTMLDivElement>(null);
+  const mobileSearchToggleRef = useRef<HTMLButtonElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -41,6 +45,9 @@ export const Header: React.FC = () => {
   useEffect(() => {
     axios.get('/api/cms').then((res) => {
       if (res.data.success) setCms(res.data.cms);
+    }).catch(console.error);
+    axios.get('/api/categories/tree').then((res) => {
+      if (res.data.success) setCategoryTree(res.data.tree || []);
     }).catch(console.error);
   }, []);
 
@@ -69,8 +76,13 @@ export const Header: React.FC = () => {
         setShowSuggestions(false);
         setSearchFocused(false);
       }
-      if (mobileSearchRef.current && !mobileSearchRef.current.contains(e.target as Node)) {
+      if (
+        mobileSearchRef.current &&
+        !mobileSearchRef.current.contains(e.target as Node) &&
+        !(mobileSearchToggleRef.current && mobileSearchToggleRef.current.contains(e.target as Node))
+      ) {
         setShowSuggestions(false);
+        setIsMobileSearchOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -87,20 +99,36 @@ export const Header: React.FC = () => {
   };
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `relative py-4 text-[13px] font-bold uppercase tracking-widest transition-colors ${
+    `relative py-4 text-[13px] font-bold uppercase tracking-widest whitespace-nowrap shrink-0 transition-colors ${
       isActive
         ? 'text-brand-600 dark:text-brand-400'
         : 'text-slate-600 dark:text-slate-300 hover:text-brand-600 dark:hover:text-brand-400'
     } group`;
 
-  const categoryLinks = [
-    { to: '/shop?category=cctv-security', icon: <Camera className="w-5 h-5 text-brand-500" />, label: 'CCTV & Security', desc: 'Smart AI Cameras & PTZ' },
-    { to: '/shop?category=dvr-nvr-systems', icon: <HardDrive className="w-5 h-5 text-purple-500" />, label: 'DVR & NVR', desc: '4/8/16 Channel Recorders' },
-    { to: '/shop?category=water-purifiers-ro', icon: <Droplets className="w-5 h-5 text-cyan-500" />, label: 'RO Purifiers', desc: 'Copper & Alkaline Systems' },
-    { to: '/shop?category=solar-panels', icon: <Sun className="w-5 h-5 text-yellow-500" />, label: 'Solar Panels', desc: 'Rooftop & Power Systems' },
-    { to: '/shop?category=accessories', icon: <Package className="w-5 h-5 text-amber-500" />, label: 'Accessories', desc: 'Cables, Power Supplies' },
-    { to: '/shop?category=installation-services', icon: <Wrench className="w-5 h-5 text-emerald-500" />, label: 'Installation', desc: 'Professional Setup' },
-  ];
+  const getNavCategoryIcon = (slug: string) => {
+    if (slug.includes('cctv') || slug.includes('camera')) return <Camera className="w-5 h-5 text-brand-500" />;
+    if (slug.includes('dvr') || slug.includes('nvr')) return <HardDrive className="w-5 h-5 text-purple-500" />;
+    if (slug.includes('ro') || slug.includes('water')) return <Droplets className="w-5 h-5 text-cyan-500" />;
+    if (slug.includes('ups') || slug.includes('inverter') || slug.includes('solar')) return <Sun className="w-5 h-5 text-yellow-500" />;
+    if (slug.includes('batter')) return <Zap className="w-5 h-5 text-emerald-500" />;
+    if (slug.includes('biometric') || slug.includes('access')) return <ShieldCheck className="w-5 h-5 text-indigo-500" />;
+    return <Package className="w-5 h-5 text-amber-500" />;
+  };
+
+  const categoryLinks = categoryTree.map((cat) => {
+    const imgUrl = extractImageUrl(cat.image);
+    return {
+      _id: cat._id,
+      to: `/shop/${cat.slug}`,
+      imgUrl,
+      icon: getNavCategoryIcon(cat.slug),
+      label: cat.name,
+      desc: cat.children?.length
+        ? cat.children.slice(0, 4).map((c) => c.name).join(' • ')
+        : cat.description || 'Explore products',
+      children: cat.children || [],
+    };
+  });
 
   return (
     <header className={`sticky top-0 ${isMobileMenuOpen ? 'z-[300]' : 'z-50'} w-full transition-all duration-500 ${scrolled ? 'shadow-premium' : ''}`}>
@@ -185,11 +213,11 @@ export const Header: React.FC = () => {
       </div>
 
       {/* ── Main Header ── */}
-      <div className={`bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border-b border-slate-200/50 dark:border-slate-800/50 transition-all duration-300 ${scrolled ? 'py-2 sm:py-3' : 'py-2 sm:py-3.5'} px-3 sm:px-4`}>
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 sm:gap-6">
+      <div className={`relative bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border-b border-slate-200/50 dark:border-slate-800/50 transition-all duration-300 ${scrolled ? 'py-2 sm:py-3' : 'py-2 sm:py-3.5'} px-3 sm:px-4`}>
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 sm:gap-4 xl:gap-6">
 
           {/* Left: Mobile Menu Button & Brand Logo */}
-          <div className="flex items-center gap-1.5 sm:gap-4 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 min-w-0">
             {/* Mobile Menu Button */}
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
@@ -203,7 +231,7 @@ export const Header: React.FC = () => {
             <RouterLink to="/" className="flex items-center gap-2 sm:gap-3 group min-w-0">
               <img 
                 src="/logo/logo.png" 
-                alt="Quick Solutions For U" 
+                alt="Quick Solutions" 
                 className={`object-contain transition-all duration-300 group-hover:scale-105 drop-shadow-sm dark:drop-shadow-[0_2px_12px_rgba(255,255,255,0.18)] ${
                   scrolled ? 'h-6 sm:h-9 md:h-11' : 'h-7 sm:h-10 md:h-13 lg:h-14'
                 } w-auto max-h-7 sm:max-h-14 max-w-[32px] sm:max-w-[52px] shrink-0`}
@@ -222,7 +250,7 @@ export const Header: React.FC = () => {
                 <span className={`font-black tracking-tight text-slate-900 dark:text-white leading-tight transition-all duration-300 truncate ${
                   scrolled ? 'text-xs xs:text-sm sm:text-base md:text-xl' : 'text-xs xs:text-sm sm:text-lg md:text-2xl'
                 }`}>
-                  QUICK SOLUTIONS FOR U
+                  QUICK SOLUTIONS
                 </span>
                 <span className="text-[7.5px] xs:text-[8.5px] sm:text-[10px] md:text-[11px] font-bold tracking-[0.16em] text-brand-600 dark:text-brand-400 uppercase leading-none truncate">
                   SECURITY • SOLAR • RO
@@ -231,8 +259,8 @@ export const Header: React.FC = () => {
             </RouterLink>
           </div>
 
-          {/* Desktop Navigation (Moved to main header for premium look) */}
-          <nav className="hidden lg:flex items-center space-x-8 absolute left-1/2 transform -translate-x-1/2">
+          {/* Desktop Navigation (In-flow centered flex item so search never overlaps) */}
+          <nav className="hidden lg:flex flex-1 items-center justify-center space-x-4 xl:space-x-8 min-w-0">
             <NavLink to="/" end className={navLinkClass}>
               Home
               <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-brand-600 dark:bg-brand-400 transition-all group-hover:w-full"></span>
@@ -243,8 +271,8 @@ export const Header: React.FC = () => {
             </NavLink>
 
             {/* Mega Menu Trigger */}
-            <div className="relative group py-4 cursor-pointer">
-              <span className="flex items-center gap-1 text-[13px] font-bold uppercase tracking-widest text-slate-600 dark:text-slate-300 hover:text-brand-600 dark:hover:text-brand-400 transition-colors">
+            <div className="relative group py-4 cursor-pointer shrink-0">
+              <span className="flex items-center gap-1 text-[13px] font-bold uppercase tracking-widest whitespace-nowrap text-slate-600 dark:text-slate-300 hover:text-brand-600 dark:hover:text-brand-400 transition-colors">
                 Categories <ChevronDown className="w-4 h-4 group-hover:rotate-180 transition-transform duration-300" />
               </span>
               <div className="absolute top-[100%] -left-32 w-[600px] bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 rounded-3xl shadow-premium opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-all transform translate-y-4 group-hover:translate-y-0 duration-200 p-6 z-50 grid grid-cols-2 gap-4 backdrop-blur-xl">
@@ -256,19 +284,48 @@ export const Header: React.FC = () => {
                     <RouterLink to="/shop" className="text-xs font-bold text-brand-600 hover:underline">View All &rarr;</RouterLink>
                 </div>
                 {categoryLinks.map((cat) => (
-                  <RouterLink
-                    key={cat.to}
-                    to={cat.to}
-                    className="flex items-start gap-4 p-3 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition group/item"
+                  <div
+                    key={cat._id}
+                    className="flex items-start gap-3.5 p-3 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition group/item"
                   >
-                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white group-hover/item:bg-white dark:group-hover/item:bg-slate-700 shadow-sm transition-colors">
-                      {cat.icon}
+                    <RouterLink
+                      to={cat.to}
+                      className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white group-hover/item:bg-white dark:group-hover/item:bg-slate-700 shadow-sm transition-colors flex items-center justify-center overflow-hidden shrink-0"
+                    >
+                      {cat.imgUrl ? (
+                        <img
+                          src={getImageUrl(cat.imgUrl)}
+                          alt={cat.label}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        cat.icon
+                      )}
+                    </RouterLink>
+                    <div className="min-w-0 flex-1">
+                      <RouterLink
+                        to={cat.to}
+                        className="text-sm font-bold text-slate-900 dark:text-white group-hover/item:text-brand-600 dark:group-hover/item:text-brand-400 transition-colors block truncate"
+                      >
+                        {cat.label}
+                      </RouterLink>
+                      {cat.children.length > 0 ? (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {cat.children.slice(0, 4).map((sub) => (
+                            <RouterLink
+                              key={sub._id}
+                              to={`${cat.to}/${sub.slug}`}
+                              className="text-[11px] font-medium text-slate-500 hover:text-brand-600 dark:text-slate-400 dark:hover:text-brand-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded-md transition"
+                            >
+                              {sub.name}
+                            </RouterLink>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{cat.desc}</p>
+                      )}
                     </div>
-                    <div>
-                      <h5 className="text-sm font-bold text-slate-900 dark:text-white group-hover/item:text-brand-600 dark:group-hover/item:text-brand-400 transition-colors">{cat.label}</h5>
-                      <p className="text-xs text-slate-500 mt-0.5">{cat.desc}</p>
-                    </div>
-                  </RouterLink>
+                  </div>
                 ))}
               </div>
             </div>
@@ -280,15 +337,18 @@ export const Header: React.FC = () => {
           </nav>
 
           {/* Actions & Search */}
-          <div className="flex items-center space-x-1 sm:space-x-3 shrink-0">
+          <div className="flex items-center space-x-1 sm:space-x-2 xl:space-x-3 shrink-0">
             {/* Mobile Search Icon Toggle */}
             <button
+              ref={mobileSearchToggleRef}
               type="button"
               onClick={() => {
                 const nextState = !isMobileSearchOpen;
                 setIsMobileSearchOpen(nextState);
                 if (nextState) {
                   setTimeout(() => mobileInputRef.current?.focus(), 150);
+                } else {
+                  setShowSuggestions(false);
                 }
               }}
               className={`md:hidden p-2 rounded-full transition-colors ${
@@ -302,21 +362,55 @@ export const Header: React.FC = () => {
             </button>
             
             {/* Desktop Expandable Search */}
-            <div ref={searchRef} className={`hidden md:flex relative items-center transition-all duration-300 ${searchFocused ? 'w-64' : 'w-10'}`}>
-               <form onSubmit={handleSearchSubmit} className="w-full relative">
+            <div ref={searchRef} className={`hidden md:flex relative items-center transition-all duration-300 ${searchFocused ? 'w-48 lg:w-44 xl:w-64' : 'w-10'}`}>
+               <form onSubmit={handleSearchSubmit} className="w-full relative h-10 flex items-center">
                  <input
+                   ref={desktopInputRef}
                    type="text"
                    value={searchQuery}
                    onChange={(e) => setSearchQuery(e.target.value)}
                    onFocus={() => setSearchFocused(true)}
+                   onKeyDown={(e) => {
+                     if (e.key === 'Escape') {
+                       setShowSuggestions(false);
+                       setSearchFocused(false);
+                       desktopInputRef.current?.blur();
+                     }
+                   }}
                    placeholder="Search..."
-                   className={`w-full bg-slate-100 dark:bg-slate-800/50 text-slate-900 dark:text-slate-100 placeholder-slate-400 rounded-full text-sm border border-transparent focus:border-brand-500/50 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:shadow-glow-brand transition-all duration-300 ${searchFocused ? 'pl-10 pr-10 py-2.5 opacity-100' : 'pl-10 pr-0 py-2.5 opacity-0 cursor-pointer'}`}
+                   className={`w-full h-10 bg-slate-100 dark:bg-slate-800/50 text-slate-900 dark:text-slate-100 placeholder-slate-400 rounded-full text-sm border border-transparent focus:border-brand-500/50 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:shadow-glow-brand transition-all duration-300 ${searchFocused ? 'pl-10 pr-9 py-2 opacity-100' : 'pl-10 pr-0 py-2 opacity-0 cursor-pointer'}`}
                  />
-                 <div className={`absolute left-0 top-0 h-full w-10 flex items-center justify-center rounded-full transition-colors ${searchFocused ? 'text-brand-500' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer'}`} onClick={() => !searchFocused && setSearchFocused(true)}>
+                 <button
+                   type="button"
+                   onClick={() => {
+                     if (!searchFocused) {
+                       setSearchFocused(true);
+                       setTimeout(() => desktopInputRef.current?.focus(), 0);
+                     } else {
+                       desktopInputRef.current?.focus();
+                     }
+                   }}
+                   aria-label="Search products"
+                   className={`absolute left-0 top-0 h-10 w-10 flex items-center justify-center rounded-full transition-colors ${searchFocused ? 'text-brand-500' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer'}`}
+                 >
                     <Search className="w-4 h-4" />
-                 </div>
-                 {searchQuery && searchFocused && (
-                   <button type="button" onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                 </button>
+                 {searchFocused && (
+                   <button
+                     type="button"
+                     onClick={() => {
+                       if (searchQuery) {
+                         setSearchQuery('');
+                         setSuggestions([]);
+                         desktopInputRef.current?.focus();
+                       } else {
+                         setShowSuggestions(false);
+                         setSearchFocused(false);
+                       }
+                     }}
+                     aria-label={searchQuery ? 'Clear search' : 'Close search'}
+                     className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                   >
                      <X className="w-4 h-4" />
                    </button>
                  )}
@@ -329,7 +423,7 @@ export const Header: React.FC = () => {
                      initial={{ opacity: 0, y: 10 }}
                      animate={{ opacity: 1, y: 0 }}
                      exit={{ opacity: 0, y: 10 }}
-                     className="absolute top-full right-0 w-80 mt-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-premium overflow-hidden z-50"
+                     className="absolute top-full right-0 w-80 max-w-[calc(100vw-2rem)] mt-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-premium overflow-hidden z-50"
                    >
                      <div className="p-3 text-[10px] font-bold text-slate-400 uppercase tracking-widest border-b border-slate-100 dark:border-slate-800">
                        Products
@@ -345,7 +439,7 @@ export const Header: React.FC = () => {
                          }}
                          className="flex items-center gap-4 p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition border-b border-slate-50 dark:border-slate-800/50 last:border-0"
                        >
-                         <img src={item.images[0]} alt={item.name} className="w-12 h-12 object-contain rounded-xl bg-slate-50 dark:bg-slate-800 p-1 mix-blend-multiply dark:mix-blend-normal" />
+                         <img src={getImageUrl(item.images?.[0])} loading="lazy" alt={item.name} className="w-12 h-12 object-contain rounded-xl bg-slate-50 dark:bg-slate-800 p-1 mix-blend-multiply dark:mix-blend-normal" />
                          <div className="flex-1 min-w-0">
                            <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{item.name}</p>
                            <p className="text-xs font-bold text-brand-600 dark:text-brand-400 mt-0.5">₹{item.sellingPrice.toLocaleString('en-IN')}</p>
@@ -413,16 +507,16 @@ export const Header: React.FC = () => {
           </div>
         </div>
 
-        {/* Mobile Expandable Search Bar (Revealed when tapping the search icon) */}
+        {/* Mobile Expandable Search Bar (Anchored inside header without height jump) */}
         <AnimatePresence>
           {isMobileSearchOpen && (
             <motion.div
               ref={mobileSearchRef}
-              initial={{ opacity: 0, height: 0, marginTop: 0 }}
-              animate={{ opacity: 1, height: 'auto', marginTop: 8 }}
-              exit={{ opacity: 0, height: 0, marginTop: 0 }}
-              transition={{ duration: 0.2 }}
-              className="md:hidden overflow-visible relative"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+              className="md:hidden absolute left-0 right-0 top-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/70 dark:border-slate-800/70 px-3 py-2.5 shadow-lg z-40"
             >
               <form
                 onSubmit={(e) => {
@@ -443,12 +537,12 @@ export const Header: React.FC = () => {
                   className="w-full bg-slate-100 dark:bg-slate-800/90 text-slate-900 dark:text-white placeholder-slate-400 pl-10 pr-10 py-2.5 rounded-xl text-sm border border-slate-200/50 dark:border-slate-700/50 focus:ring-2 focus:ring-brand-500 focus:outline-none transition-shadow shadow-inner"
                   autoFocus
                 />
-                <Search className="w-4 h-4 text-brand-500 absolute left-3.5 top-3" />
+                <Search className="w-4 h-4 text-brand-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 {searchQuery ? (
                   <button
                     type="button"
                     onClick={() => { setSearchQuery(''); setSuggestions([]); }}
-                    className="absolute right-3 top-2.5 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                     aria-label="Clear search"
                   >
                     <X className="w-4 h-4" />
@@ -457,7 +551,7 @@ export const Header: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsMobileSearchOpen(false)}
-                    className="absolute right-3 top-2.5 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                     aria-label="Close search"
                   >
                     <X className="w-4 h-4" />
@@ -490,7 +584,7 @@ export const Header: React.FC = () => {
                         className="flex items-center gap-3 p-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition border-b border-slate-100 dark:border-slate-800/40 last:border-0"
                       >
                         <img
-                          src={item.images[0]}
+                          src={getImageUrl(item.images?.[0])} loading="lazy"
                           alt={item.name}
                           className="w-11 h-11 object-contain rounded-xl bg-slate-50 dark:bg-slate-800 p-1 shrink-0"
                         />
@@ -555,7 +649,7 @@ export const Header: React.FC = () => {
                   />
                   <div className="flex flex-col">
                     <span className="font-black text-sm text-slate-900 dark:text-white leading-none">
-                      QUICK SOLUTIONS FOR U
+                      QUICK SOLUTIONS
                     </span>
                     <span className="text-[8px] font-bold tracking-[0.2em] text-brand-600 dark:text-brand-400 uppercase mt-0.5">
                       SECURITY • SOLAR • RO
@@ -646,20 +740,43 @@ export const Header: React.FC = () => {
                   </span>
                   <div className="space-y-1">
                     {categoryLinks.map((cat) => (
-                      <RouterLink
-                        key={cat.to}
-                        to={cat.to}
-                        onClick={() => setIsMobileMenuOpen(false)}
-                        className="flex items-center gap-3 py-2 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
-                      >
-                        <div className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          {cat.icon}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="truncate font-bold">{cat.label}</p>
-                          <p className="text-[10px] text-slate-400 truncate">{cat.desc}</p>
-                        </div>
-                      </RouterLink>
+                      <div key={cat._id} className="space-y-1">
+                        <RouterLink
+                          to={cat.to}
+                          onClick={() => setIsMobileMenuOpen(false)}
+                          className="flex items-center gap-3 py-2 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                        >
+                          <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center overflow-hidden shrink-0">
+                            {cat.imgUrl ? (
+                              <img
+                                src={getImageUrl(cat.imgUrl)}
+                                alt={cat.label}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              cat.icon
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="truncate font-bold">{cat.label}</p>
+                            <p className="text-[10px] text-slate-400 truncate">{cat.desc}</p>
+                          </div>
+                        </RouterLink>
+                        {cat.children.length > 0 && (
+                          <div className="pl-12 pr-2 pb-1 flex flex-wrap gap-1">
+                            {cat.children.map((sub) => (
+                              <RouterLink
+                                key={sub._id}
+                                to={`${cat.to}/${sub.slug}`}
+                                onClick={() => setIsMobileMenuOpen(false)}
+                                className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-brand-600"
+                              >
+                                {sub.name}
+                              </RouterLink>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </div>

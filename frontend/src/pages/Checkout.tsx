@@ -4,6 +4,7 @@ import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { CreditCard, Truck, Tag } from 'lucide-react';
 import axios from 'axios';
+import { getImageUrl } from '../utils/imageUrl';
 
 declare global {
   interface Window { Razorpay: any }
@@ -46,9 +47,22 @@ const Field: React.FC<{ label: string; className?: string; children: React.React
 );
 
 export const Checkout: React.FC = () => {
-  const { cart, subtotal, shipping, total, appliedCoupon, couponDiscount, applyCoupon, removeCoupon, clearCart } = useCart();
+  const { cart, subtotal, shipping, total, appliedCoupon, couponDiscount, applyCoupon, removeCoupon, clearCart, syncCartWithServer } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    syncCartWithServer();
+    const handleRefresh = () => {
+      if (document.visibilityState === 'visible') syncCartWithServer();
+    };
+    document.addEventListener('visibilitychange', handleRefresh);
+    window.addEventListener('focus', syncCartWithServer);
+    return () => {
+      document.removeEventListener('visibilitychange', handleRefresh);
+      window.removeEventListener('focus', syncCartWithServer);
+    };
+  }, [syncCartWithServer]);
 
   const [couponInput, setCouponInput] = useState('');
   const [couponError, setCouponError] = useState('');
@@ -201,7 +215,7 @@ export const Checkout: React.FC = () => {
     submitting.current = true;
     setLoading(true);
     try {
-      // Server recalculates every price; client numbers are display-only
+      // Server recalculates every price; expectedItemsPrice detects expired deal changes while on checkout
       const res = await axios.post('/api/orders', {
         orderItems: cart.map((i) => ({ product: i.product._id, quantity: i.quantity })),
         shippingAddress: {
@@ -215,6 +229,7 @@ export const Checkout: React.FC = () => {
         },
         paymentMethod: formData.paymentMethod,
         couponCode: appliedCoupon || undefined,
+        expectedItemsPrice: subtotal,
       });
       const order = res.data.order;
 
@@ -237,6 +252,9 @@ export const Checkout: React.FC = () => {
 
       finish(order._id);
     } catch (e: any) {
+      if (e.response?.status === 409) {
+        await syncCartWithServer();
+      }
       setFormError(e.response?.data?.message || e.message || 'Failed to place order');
     } finally {
       submitting.current = false;
@@ -438,7 +456,7 @@ export const Checkout: React.FC = () => {
               {cart.map(({ product, quantity }) => (
                 <div key={product._id} className="flex justify-between items-center text-xs">
                   <div className="flex items-center gap-2">
-                    {product.images?.[0] && <img src={product.images[0]} alt={product.name} className="w-10 h-10 object-cover rounded-md" />}
+                    {product.images?.[0] && <img src={getImageUrl(product.images[0])} alt={product.name} loading="lazy" className="w-10 h-10 object-cover rounded-md" />}
                     <div>
                       <p className="font-semibold text-slate-800 dark:text-slate-200 line-clamp-1">{product.name}</p>
                       <p className="text-slate-400">Qty: {quantity}</p>

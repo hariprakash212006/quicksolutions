@@ -61,8 +61,8 @@ export const validateCoupon = asyncHandler(async (req: AuthRequest, res: Respons
 
   if (!coupon) throw new AppError('Invalid or inactive coupon code.', 404);
 
-  // Check expiry
-  if (new Date() > coupon.expiryDate) throw new AppError('This coupon has expired.', 400);
+  // Check expiry (strict >= boundary so exact expiry timestamp is expired)
+  if (Date.now() >= new Date(coupon.expiryDate).getTime()) throw new AppError('This coupon has expired.', 400);
 
   // Check min order value
   if (orderValue < coupon.minOrderValue) {

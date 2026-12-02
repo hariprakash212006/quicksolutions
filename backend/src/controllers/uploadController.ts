@@ -1,36 +1,43 @@
 import multer from 'multer';
 import path from 'path';
-import fs from 'fs';
-import { Request, Response } from 'express';
-import sharp from 'sharp';
+import { Response } from 'express';
 import { asyncHandler, AppError } from '../middleware/errorMiddleware';
 import { AuthRequest } from '../middleware/auth';
+import ImageAsset from '../models/ImageAsset';
+import { escapeRegex } from '../utils/security';
+import {
+  createSignedUploadParams,
+  isCloudinaryConfigured,
+} from '../services/cloudinaryService';
+import {
+  processImageBuffer,
+  findOrCreateAsset,
+  deleteAssetIfUnused,
+} from '../services/imageAssetService';
 
-// ── Storage Config ────────────────────────────────────────────────────────────
+// ── Storage Config (Memory Storage for Sharp processing) ──────────────────────
 
-const UPLOAD_DIR = path.join(__dirname, '../../uploads/products');
-if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-
-// Use memory storage so we can process with sharp before saving
 const storage = multer.memoryStorage();
 
+const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.avif'];
+const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+
 const fileFilter = (_req: any, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
-  const allowed = ['.jpg', '.jpeg', '.png', '.webp'];
   const ext = path.extname(file.originalname).toLowerCase();
-  if (allowed.includes(ext)) {
+  if (ALLOWED_EXTENSIONS.includes(ext) && ALLOWED_MIME_TYPES.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Only JPG, PNG, and WebP images are allowed.'));
+    cb(new AppError('Only JPG, PNG, WebP, and AVIF image formats are allowed.', 400));
   }
 };
 
 export const upload = multer({
   storage,
   fileFilter,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB per file initial limit
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB per file limit
 });
 
-// ── Upload Images Endpoint ────────────────────────────────────────────────────
+// ── Upload Images Endpoint (Admin-Only, SHA-256 Deduplicated) ─────────────────
 
 export const uploadProductImages = asyncHandler(async (req: AuthRequest, res: Response) => {
   if (!req.files || (req.files as Express.Multer.File[]).length === 0) {
@@ -39,49 +46,143 @@ export const uploadProductImages = asyncHandler(async (req: AuthRequest, res: Re
 
   const files = req.files as Express.Multer.File[];
   const urls: string[] = [];
+  const keys: string[] = [];
+  const assets: Array<{
+    url: string;
+    publicId: string;
+    hash: string;
+    width?: number;
+    height?: number;
+    size?: number;
+    reused: boolean;
+  }> = [];
+  let reusedCount = 0;
 
-  // Create clean prefix from product name, slug, or category if provided
-  const rawTag = (req.body?.productSlug || req.body?.productName || req.body?.category || 'product')
-    .toString()
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 35) || 'product';
+  // Folder routing: products (default), categories, banners, or cms
+  const requestedFolder = String(req.body?.folder || '').toLowerCase();
+  const maxDimension = requestedFolder === 'categories' ? 1200 : 1600;
+  const uploadedBy = req.user?._id?.toString() || 'admin';
 
   for (const file of files) {
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    const filename = `${rawTag}-${uniqueSuffix}.webp`;
-    const outputPath = path.join(UPLOAD_DIR, filename);
+    // 1. Validate & optimize to WebP via Sharp
+    const processed = await processImageBuffer(file.buffer, {
+      maxDimension,
+      originalName: file.originalname,
+    });
 
-    // Compress and convert to WebP using sharp - saves 70-85% storage space!
-    await sharp(file.buffer)
-      .resize(1200, 1200, {
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .webp({ quality: 82 })
-      .toFile(outputPath);
+    // 2. Hash processed WebP buffer & reuse existing Cloudinary asset or upload once
+    const result = await findOrCreateAsset(processed, {
+      uploadedBy,
+      originalName: file.originalname,
+    });
 
-    urls.push(`/uploads/products/${filename}`);
+    if (result.reused) reusedCount++;
+
+    urls.push(result.asset.url);
+    keys.push(result.asset.publicId);
+    assets.push({
+      url: result.asset.url,
+      publicId: result.asset.publicId,
+      hash: result.asset.hash,
+      width: result.asset.width,
+      height: result.asset.height,
+      size: result.asset.size,
+      reused: result.reused,
+    });
   }
 
-  res.status(201).json({ success: true, count: urls.length, urls });
+  res.status(201).json({
+    success: true,
+    count: urls.length,
+    urls,
+    keys,
+    assets,
+    reusedCount,
+    reused: reusedCount > 0 && reusedCount === urls.length,
+    storage: isCloudinaryConfigured() ? 'cloudinary' : 'local-fallback',
+  });
 });
 
-// ── Delete Image Endpoint ─────────────────────────────────────────────────────
+// ── List Image Assets (Admin/Staff Paginated Asset Library) ───────────────────
 
-export const deleteProductImage = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const { filename } = req.params;
+export const listImageAssets = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+  const limit = Math.min(60, Math.max(1, parseInt(String(req.query.limit || '30'), 10) || 30));
+  const skip = (page - 1) * limit;
+  const q = String(req.query.q || '').trim();
 
-  // Sanitize filename to prevent path traversal
-  const safeFilename = path.basename(filename);
-  const filePath = path.join(UPLOAD_DIR, safeFilename);
-
-  if (!fs.existsSync(filePath)) {
-    throw new AppError('Image file not found.', 404);
+  const query: Record<string, any> = {};
+  if (q) {
+    const safeQ = escapeRegex(q);
+    query.$or = [
+      { publicId: { $regex: safeQ, $options: 'i' } },
+      { url: { $regex: safeQ, $options: 'i' } },
+      { hash: { $regex: safeQ, $options: 'i' } },
+    ];
   }
 
-  fs.unlinkSync(filePath);
-  res.json({ success: true, message: 'Image deleted successfully.' });
+  const [assets, total] = await Promise.all([
+    ImageAsset.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    ImageAsset.countDocuments(query),
+  ]);
+
+  res.json({
+    success: true,
+    assets,
+    pagination: {
+      page,
+      limit,
+      total,
+      pages: Math.ceil(total / limit),
+    },
+  });
+});
+
+// ── Signed Upload Params Endpoint (Admin-Only for direct browser-to-Cloudinary) ─
+
+export const getPresignedUploadUrl = asyncHandler(async (req: AuthRequest, res: Response) => {
+  if (!isCloudinaryConfigured()) {
+    throw new AppError('Cloudinary is not configured in backend environment.', 503);
+  }
+
+  const { filename, folder = 'products' } = req.body || {};
+  const baseName = filename ? path.parse(String(filename)).name : undefined;
+  const signed = createSignedUploadParams({
+    folder,
+    publicId: baseName ? `${baseName}-${Date.now()}` : undefined,
+  });
+
+  res.json({
+    success: true,
+    uploadUrl: signed.uploadUrl,
+    key: signed.publicId,
+    publicId: signed.publicId,
+    cloudName: signed.cloudName,
+    apiKey: signed.apiKey,
+    timestamp: signed.timestamp,
+    signature: signed.signature,
+    folder: signed.folder,
+  });
+});
+
+// ── Delete Image Endpoint (Admin-Only, Shared-Asset Safe) ─────────────────────
+
+export const deleteProductImage = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const filenameOrKey = req.params.filename || (req.query.key as string) || (req.body.key as string);
+
+  if (!filenameOrKey) {
+    throw new AppError('Image identifier is required.', 400);
+  }
+
+  const result = await deleteAssetIfUnused(filenameOrKey);
+
+  res.json({
+    success: true,
+    message: result.retained
+      ? 'Image is still referenced by another record and was retained in storage.'
+      : 'Image deleted successfully.',
+    deletedFromCloudinary: result.deletedFromCloudinary,
+    deletedFromLocal: result.deletedFromLocal,
+    retained: result.retained,
+  });
 });

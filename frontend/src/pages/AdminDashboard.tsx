@@ -4,12 +4,26 @@ import {
   FileText, Upload, Image as ImageIcon, Truck, Package, BarChart3,
   CheckCircle, Clock, XCircle, Eye, RefreshCw, Search, Star,
   MessageSquare, Settings, Bell, X, Save, Loader2, Download,
-  Users, Sparkles, MapPin, Tag, Zap, CheckCircle2, Ticket,
+  Users, Sparkles, MapPin, Tag, Zap, CheckCircle2, Ticket, FolderTree,
 } from 'lucide-react';
 import axios from 'axios';
 import { InvoiceModal } from '../components/common/InvoiceModal';
 import { AdminTabsNav } from '../components/admin/AdminTabsNav';
 import { AdminTableScroll } from '../components/admin/AdminTableScroll';
+import { AdminCategoriesManager } from '../components/admin/AdminCategoriesManager';
+import { ImageAssetPicker } from '../components/admin/ImageAssetPicker';
+import { getImageUrl } from '../utils/imageUrl';
+import {
+  buildCategoryTree,
+  flattenHierarchyOptions,
+  getCategoryAncestors,
+} from '../utils/categoryTree';
+import {
+  computeDealPriceFromDiscount,
+  computeDiscountPercentage,
+  formatTimestampToISTInput,
+  parseISTInputToISO,
+} from '../utils/dealUtils';
 
 // ── Tiny toast helper ───────────────────────────────────────────────
 type ToastType = 'success' | 'error' | 'info';
@@ -94,7 +108,7 @@ export const AdminDashboard: React.FC = () => {
   const [lowStock, setLowStock] = useState<any[]>([]);
   const [recentOrders, setRecentOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'overview' | 'products' | 'orders' | 'customers' | 'deals' | 'promo' | 'coupons' | 'shipping' | 'cms' | 'reviews'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'products' | 'categories' | 'orders' | 'customers' | 'deals' | 'promo' | 'coupons' | 'shipping' | 'cms' | 'reviews'>('overview');
 
   // ── Products State ──
   const [products, setProducts] = useState<any[]>([]);
@@ -124,8 +138,8 @@ export const AdminDashboard: React.FC = () => {
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
   const [exportingCustomers, setExportingCustomers] = useState(false);
   const [savingCMS, setSavingCMS] = useState(false);
-  const [savingCategoryId, setSavingCategoryId] = useState<string | null>(null);
-  const [categoryDrafts, setCategoryDrafts] = useState<Record<string, { name: string; image: string; description: string }>>({});
+  const [uploadingBanner, setUploadingBanner] = useState<'hero' | 'promo' | null>(null);
+  const [assetPickerTarget, setAssetPickerTarget] = useState<'product' | 'hero' | 'promo' | null>(null);
 
   // ── Reviews State ──
   const [reviews, setReviews] = useState<any[]>([]);
@@ -179,6 +193,8 @@ export const AdminDashboard: React.FC = () => {
       promoCtaLink: '/shop',
       promoCouponCode: 'QUICK500',
       promoDiscountTag: 'FLAT ₹500 OFF',
+      promoStartTime: formatTimestampToISTInput(Date.now()),
+      promoEndTime: formatTimestampToISTInput(Date.now() + 24 * 60 * 60 * 1000),
       promoFeaturesText: 'Free Doorstep Site Inspection\nSame-Day Insured Dispatch Across India\n2-Year Official Brand Warranty\nCash On Delivery (COD) Available',
       businessPhone: '+91 98765 43210',
       businessEmail: 'support@quicksolutionsforu.in',
@@ -196,7 +212,8 @@ export const AdminDashboard: React.FC = () => {
       dealPrice: 2499,
       dealDiscountPercentage: 50,
       dealImage: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?auto=format&fit=crop&q=80&w=600',
-      dealEndTime: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
+      dealStartTime: formatTimestampToISTInput(Date.now()),
+      dealEndTime: formatTimestampToISTInput(Date.now() + 24 * 60 * 60 * 1000),
       dealCtaText: 'Grab the Deal',
       dealCtaLink: '/shop',
     });
@@ -207,8 +224,8 @@ export const AdminDashboard: React.FC = () => {
     try {
       const [dashRes, prodRes, catRes, ordersRes, cmsRes, revRes, custRes, coupRes] = await Promise.all([
         axios.get('/api/admin/dashboard'),
-        axios.get('/api/products?limit=200'),
-        axios.get('/api/categories'),
+        axios.get('/api/products?limit=200&raw=true'),
+        axios.get('/api/admin/categories').catch(() => axios.get('/api/categories')),
         axios.get('/api/admin/orders'),
         axios.get('/api/cms'),
         axios.get('/api/admin/reviews'),
@@ -235,12 +252,8 @@ export const AdminDashboard: React.FC = () => {
       }
       if (catRes.data.success && catRes.data.categories.length > 0) {
         setCategories(catRes.data.categories);
-        const drafts: Record<string, any> = {};
-        catRes.data.categories.forEach((cat: any) => {
-          drafts[cat._id] = { name: cat.name || '', image: cat.image || '', description: cat.description || '' };
-        });
-        setCategoryDrafts(drafts);
-        setProductForm((prev) => ({ ...prev, category: prev.category || catRes.data.categories[0]._id }));
+        const firstActive = catRes.data.categories.find((c: any) => c.active !== false && c.status !== 'inactive') || catRes.data.categories[0];
+        setProductForm((prev) => ({ ...prev, category: prev.category || firstActive._id }));
       }
       if (revRes.data.success) setReviews(revRes.data.reviews);
       if (coupRes?.data?.success) setCoupons(coupRes.data.coupons || []);
@@ -267,6 +280,8 @@ export const AdminDashboard: React.FC = () => {
           promoCtaLink: promo.ctaLink || cmsForm.promoCtaLink,
           promoCouponCode: promo.couponCode || 'QUICK500',
           promoDiscountTag: promo.discountTag || 'FLAT ₹500 OFF',
+          promoStartTime: promo.startTime ? formatTimestampToISTInput(promo.startTime) : '',
+          promoEndTime: promo.endTime ? formatTimestampToISTInput(promo.endTime) : formatTimestampToISTInput(Date.now() + 24 * 60 * 60 * 1000),
           promoFeaturesText: promo.features && promo.features.length > 0
             ? promo.features.join('\n')
             : cmsForm.promoFeaturesText,
@@ -285,7 +300,8 @@ export const AdminDashboard: React.FC = () => {
           dealPrice: deal.dealPrice || 2499,
           dealDiscountPercentage: deal.discountPercentage || 50,
           dealImage: deal.image || 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?auto=format&fit=crop&q=80&w=600',
-          dealEndTime: deal.endTime ? new Date(deal.endTime).toISOString().slice(0, 16) : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
+          dealStartTime: deal.startTime ? formatTimestampToISTInput(deal.startTime) : '',
+          dealEndTime: deal.endTime ? formatTimestampToISTInput(deal.endTime) : formatTimestampToISTInput(Date.now() + 24 * 60 * 60 * 1000),
           dealCtaText: deal.ctaText || 'Grab the Deal',
           dealCtaLink: deal.ctaLink || '/shop',
         });
@@ -334,7 +350,8 @@ export const AdminDashboard: React.FC = () => {
   // ── Product Modal Handlers ──
   const handleOpenAddModal = () => {
     setEditingProductId(null);
-    setProductForm({ ...initialProductState, category: categories[0]?._id || '' });
+    const firstActive = categories.find((c: any) => c.active !== false && c.status !== 'inactive') || categories[0];
+    setProductForm({ ...initialProductState, category: firstActive?._id || '' });
     setShowProductModal(true);
   };
 
@@ -342,11 +359,12 @@ export const AdminDashboard: React.FC = () => {
     setEditingProductId(product._id);
     const specsObj = product.specifications || {};
     const specsList = Object.keys(specsObj).map(k => ({ key: k, value: specsObj[k] }));
+    const rawCat = product.categoryId ?? product.category;
     setProductForm({
       name: product.name || '',
       slug: product.slug || '',
       SKU: product.SKU || '',
-      category: typeof product.category === 'object' ? product.category._id : product.category,
+      category: typeof rawCat === 'object' && rawCat !== null ? rawCat._id : (rawCat || ''),
       brand: product.brand || 'CP Plus',
       mrp: product.mrp || 0,
       sellingPrice: product.sellingPrice || 0,
@@ -383,6 +401,8 @@ export const AdminDashboard: React.FC = () => {
     }
     if (productForm.name) formData.append('productName', productForm.name);
     if (productForm.category) formData.append('category', productForm.category);
+    if (editingProductId) formData.append('productId', editingProductId);
+    formData.append('folder', 'products');
 
     try {
       const res = await axios.post('/api/admin/upload', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
@@ -396,7 +416,20 @@ export const AdminDashboard: React.FC = () => {
             images: [...existing, ...uploadedUrls],
           };
         });
-        show(`${uploadedUrls.length} image${uploadedUrls.length > 1 ? 's' : ''} uploaded and optimized!`);
+        const reusedCount = Number(res.data.reusedCount || 0);
+        if (reusedCount > 0 && reusedCount === uploadedUrls.length) {
+          show(
+            uploadedUrls.length > 1
+              ? `All ${uploadedUrls.length} images already exist. Existing images reused.`
+              : 'Image already exists. Existing image reused.'
+          );
+        } else if (reusedCount > 0) {
+          show(
+            `${uploadedUrls.length} images ready (${reusedCount} existing reused, ${uploadedUrls.length - reusedCount} uploaded to Cloudinary).`
+          );
+        } else {
+          show(`${uploadedUrls.length} image${uploadedUrls.length > 1 ? 's' : ''} uploaded to Cloudinary!`);
+        }
       }
     } catch (err: any) {
       show(err.response?.data?.message || 'Error uploading images', 'error');
@@ -416,7 +449,7 @@ export const AdminDashboard: React.FC = () => {
         name: productForm.name,
         slug: productForm.slug || productForm.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
         SKU: productForm.SKU,
-        category: productForm.category,
+        categoryId: productForm.category,
         brand: productForm.brand,
         mrp: Number(productForm.mrp),
         sellingPrice: Number(productForm.sellingPrice),
@@ -506,6 +539,37 @@ export const AdminDashboard: React.FC = () => {
   // ── CMS Handler ──
   const handleSaveCMS = async (e?: React.FormEvent) => {
     if (e?.preventDefault) e.preventDefault();
+
+    const dealStartISO = parseISTInputToISO(cmsForm.dealStartTime);
+    const dealEndISO = parseISTInputToISO(cmsForm.dealEndTime);
+    const promoStartISO = parseISTInputToISO(cmsForm.promoStartTime);
+    const promoEndISO = parseISTInputToISO(cmsForm.promoEndTime);
+
+    if (cmsForm.dealActive && !dealEndISO) {
+      show('Deal of the Day requires a valid End Date & Time (IST).', 'error');
+      return;
+    }
+    if (dealStartISO && dealEndISO && Date.parse(dealEndISO) <= Date.parse(dealStartISO)) {
+      show('Deal of the Day End Time must be strictly after Start Time.', 'error');
+      return;
+    }
+    if (Number(cmsForm.dealPrice) < 0 || Number(cmsForm.dealOriginalPrice) < 0) {
+      show('Deal prices cannot be negative.', 'error');
+      return;
+    }
+    if (Number(cmsForm.dealPrice) > Number(cmsForm.dealOriginalPrice)) {
+      show('Deal Price cannot exceed Original Price.', 'error');
+      return;
+    }
+    if (cmsForm.promoActive && !promoEndISO) {
+      show('Promotional Limited Time Deal requires a valid End Date & Time (IST).', 'error');
+      return;
+    }
+    if (promoStartISO && promoEndISO && Date.parse(promoEndISO) <= Date.parse(promoStartISO)) {
+      show('Promotional Deal End Time must be strictly after Start Time.', 'error');
+      return;
+    }
+
     setSavingCMS(true);
     try {
       await axios.put('/api/admin/cms', {
@@ -521,6 +585,8 @@ export const AdminDashboard: React.FC = () => {
           ctaLink: cmsForm.promoCtaLink || '/shop',
           couponCode: cmsForm.promoCouponCode,
           discountTag: cmsForm.promoDiscountTag,
+          startTime: promoStartISO,
+          endTime: promoEndISO,
           features: cmsForm.promoFeaturesText.split('\n').map((s: string) => s.trim()).filter(Boolean),
         },
         businessInfo: { name: 'Quick Solutions For U', domain: 'quicksolutionsforu.in', phone: cmsForm.businessPhone, email: cmsForm.businessEmail, whatsapp: cmsForm.businessPhone, address: cmsForm.businessAddress, gstin: cmsForm.businessGstin, footerText: cmsForm.footerText },
@@ -533,9 +599,10 @@ export const AdminDashboard: React.FC = () => {
           productSlug: cmsForm.dealProductSlug,
           originalPrice: Number(cmsForm.dealOriginalPrice),
           dealPrice: Number(cmsForm.dealPrice),
-          discountPercentage: Number(cmsForm.dealDiscountPercentage),
+          discountPercentage: computeDiscountPercentage(Number(cmsForm.dealOriginalPrice), Number(cmsForm.dealPrice)),
           image: cmsForm.dealImage,
-          endTime: cmsForm.dealEndTime ? new Date(cmsForm.dealEndTime) : undefined,
+          startTime: dealStartISO,
+          endTime: dealEndISO,
           ctaText: cmsForm.dealCtaText,
           ctaLink: cmsForm.dealCtaLink,
         },
@@ -647,20 +714,37 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  const handleUpdateCategory = async (catId: string) => {
-    const draft = categoryDrafts[catId];
-    if (!draft) return;
-    setSavingCategoryId(catId);
+  const handleBannerFileUpload = async (bannerType: 'hero' | 'promo', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingBanner(bannerType);
+    const formData = new FormData();
+    formData.append('images', file);
+    formData.append('folder', 'banners');
+    formData.append('prefix', bannerType);
+
     try {
-      const res = await axios.put(`/api/admin/categories/${catId}`, draft);
-      if (res.data.success) {
-        show(`Category "${draft.name}" updated successfully!`);
-        setCategories(prev => prev.map(c => c._id === catId ? res.data.category : c));
+      const res = await axios.post('/api/admin/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      if (res.data.success && res.data.urls?.length) {
+        const uploadedUrl = res.data.urls[0];
+        if (bannerType === 'hero') {
+          setCmsForm(prev => ({ ...prev, heroImage: uploadedUrl }));
+        } else {
+          setCmsForm(prev => ({ ...prev, promoImage: uploadedUrl }));
+        }
+        show(
+          res.data.reusedCount > 0
+            ? 'Image already exists. Existing image reused.'
+            : `${bannerType === 'hero' ? 'Hero' : 'Promo'} banner uploaded to Cloudinary!`
+        );
       }
     } catch (err: any) {
-      show(err.response?.data?.message || 'Error updating category', 'error');
+      show(err.response?.data?.message || 'Error uploading banner image', 'error');
     } finally {
-      setSavingCategoryId(null);
+      setUploadingBanner(null);
+      e.target.value = '';
     }
   };
 
@@ -892,6 +976,7 @@ export const AdminDashboard: React.FC = () => {
           tabs={[
             { key: 'overview', label: 'Overview', icon: BarChart3 },
             { key: 'products', label: `Products (${products.length})`, icon: Package },
+            { key: 'categories', label: `Categories (${categories.length})`, icon: FolderTree },
             { key: 'orders', label: `Orders (${orders.length})`, icon: ShoppingCart },
             { key: 'customers', label: `Customers (${customers.length})`, icon: Users },
             { key: 'deals', label: 'Deal of the Day', icon: Sparkles },
@@ -956,7 +1041,7 @@ export const AdminDashboard: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {lowStock.map(prod => (
                     <div key={prod._id} className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-amber-200 dark:border-amber-900 flex items-center gap-3 text-xs">
-                      <img src={prod.images?.[0]} alt={prod.name} className="w-10 h-10 object-cover rounded-lg flex-shrink-0" />
+                      <img src={getImageUrl(prod.images?.[0])} alt={prod.name} loading="lazy" className="w-10 h-10 object-cover rounded-lg flex-shrink-0" />
                       <div className="min-w-0">
                         <p className="font-bold text-slate-800 dark:text-slate-200 truncate">{prod.name}</p>
                         <p className="text-amber-600 font-semibold">{prod.stock} units left</p>
@@ -1009,7 +1094,7 @@ export const AdminDashboard: React.FC = () => {
                     <tr key={p._id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
-                          <img src={p.images?.[0]} alt={p.name} className="w-10 h-10 object-cover rounded-lg flex-shrink-0 border border-slate-100 dark:border-slate-800" />
+                          <img src={getImageUrl(p.images?.[0])} alt={p.name} loading="lazy" className="w-10 h-10 object-cover rounded-lg flex-shrink-0 border border-slate-100 dark:border-slate-800" />
                           <div className="min-w-0">
                             <p className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[180px]">{p.name}</p>
                             <p className="text-[10px] text-brand-500 font-medium">{p.brand}</p>
@@ -1055,6 +1140,16 @@ export const AdminDashboard: React.FC = () => {
               Showing {filteredProducts.length} of {products.length} products
             </div>
           </div>
+        )}
+
+        {/* ══════════════════════════════════════════════════════ */}
+        {/* CATEGORIES TAB */}
+        {/* ══════════════════════════════════════════════════════ */}
+        {activeTab === 'categories' && (
+          <AdminCategoriesManager
+            onCategoriesChanged={fetchDashboardData}
+            showToast={show}
+          />
         )}
 
         {/* ══════════════════════════════════════════════════════ */}
@@ -1373,12 +1468,13 @@ export const AdminDashboard: React.FC = () => {
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Original Price (₹)</label>
                   <input
                     type="number"
+                    min={0}
                     value={cmsForm.dealOriginalPrice}
                     onChange={e => {
-                      const orig = Number(e.target.value);
-                      const dp = cmsForm.dealPrice;
-                      const disc = orig > dp && orig > 0 ? Math.round(((orig - dp) / orig) * 100) : 0;
-                      setCmsForm(prev => ({ ...prev, dealOriginalPrice: orig, dealDiscountPercentage: disc }));
+                      const orig = Math.max(0, Number(e.target.value));
+                      const dp = Math.min(orig, Math.max(0, Number(cmsForm.dealPrice)));
+                      const disc = computeDiscountPercentage(orig, dp);
+                      setCmsForm(prev => ({ ...prev, dealOriginalPrice: orig, dealPrice: dp, dealDiscountPercentage: disc }));
                     }}
                     className="w-full bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
                   />
@@ -1387,11 +1483,12 @@ export const AdminDashboard: React.FC = () => {
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Deal Price (₹)</label>
                   <input
                     type="number"
+                    min={0}
                     value={cmsForm.dealPrice}
                     onChange={e => {
-                      const dp = Number(e.target.value);
-                      const orig = cmsForm.dealOriginalPrice;
-                      const disc = orig > dp && orig > 0 ? Math.round(((orig - dp) / orig) * 100) : 0;
+                      const dp = Math.max(0, Number(e.target.value));
+                      const orig = Number(cmsForm.dealOriginalPrice);
+                      const disc = computeDiscountPercentage(orig, dp);
                       setCmsForm(prev => ({ ...prev, dealPrice: dp, dealDiscountPercentage: disc }));
                     }}
                     className="w-full bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
@@ -1401,29 +1498,50 @@ export const AdminDashboard: React.FC = () => {
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Discount %</label>
                   <input
                     type="number"
+                    min={0}
+                    max={100}
                     value={cmsForm.dealDiscountPercentage}
-                    onChange={e => setCmsForm(prev => ({ ...prev, dealDiscountPercentage: Number(e.target.value) }))}
+                    onChange={e => {
+                      const pct = Math.max(0, Math.min(100, Number(e.target.value)));
+                      const orig = Number(cmsForm.dealOriginalPrice);
+                      const dp = computeDealPriceFromDiscount(orig, pct);
+                      setCmsForm(prev => ({ ...prev, dealDiscountPercentage: pct, dealPrice: dp }));
+                    }}
                     className="w-full bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-emerald-600"
                   />
                 </div>
               </div>
 
-              {/* Deal Expiry Countdown Settings */}
+              {/* Deal Expiry Countdown Settings (IST) */}
               <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-brand-500" /> Countdown Expiration Date & Time
+                    <Clock className="w-4 h-4 text-brand-500" /> Schedule Window (IST — Asia/Kolkata)
                   </label>
-                  <span className="text-[11px] text-slate-400">Timer counts down to this moment</span>
+                  <span className="text-[11px] text-slate-400">Active only between Start & End</span>
                 </div>
-                <input
-                  type="datetime-local"
-                  value={cmsForm.dealEndTime}
-                  onChange={e => setCmsForm(prev => ({ ...prev, dealEndTime: e.target.value }))}
-                  className="w-full bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200"
-                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Start Date & Time (IST)</label>
+                    <input
+                      type="datetime-local"
+                      value={cmsForm.dealStartTime}
+                      onChange={e => setCmsForm(prev => ({ ...prev, dealStartTime: e.target.value }))}
+                      className="w-full bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">End Date & Time (IST)</label>
+                    <input
+                      type="datetime-local"
+                      value={cmsForm.dealEndTime}
+                      onChange={e => setCmsForm(prev => ({ ...prev, dealEndTime: e.target.value }))}
+                      className="w-full bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                </div>
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[10px] text-slate-400 font-semibold mr-1">Quick Presets:</span>
+                  <span className="text-[10px] text-slate-400 font-semibold mr-1">Quick End Presets (IST):</span>
                   {[
                     { label: '+12 Hours', hours: 12 },
                     { label: '+24 Hours', hours: 24 },
@@ -1434,8 +1552,13 @@ export const AdminDashboard: React.FC = () => {
                       key={preset.label}
                       type="button"
                       onClick={() => {
-                        const target = new Date(Date.now() + preset.hours * 60 * 60 * 1000).toISOString().slice(0, 16);
-                        setCmsForm(prev => ({ ...prev, dealEndTime: target }));
+                        const now = Date.now();
+                        const target = formatTimestampToISTInput(now + preset.hours * 60 * 60 * 1000);
+                        setCmsForm(prev => ({
+                          ...prev,
+                          dealStartTime: prev.dealStartTime || formatTimestampToISTInput(now),
+                          dealEndTime: target,
+                        }));
                       }}
                       className="px-2.5 py-1 text-[10px] font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:border-brand-500 transition text-slate-700 dark:text-slate-300"
                     >
@@ -1629,10 +1752,36 @@ export const AdminDashboard: React.FC = () => {
                   <p className="text-[10px] text-slate-400 mt-1">Visitors can copy this code directly with 1 tap to paste at checkout.</p>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
-                    <ImageIcon className="w-3.5 h-3.5 text-brand-500" />
-                    Showcase Image URL
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-brand-500" />
+                      Showcase Image URL
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <label className="text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline cursor-pointer flex items-center gap-1">
+                        {uploadingBanner === 'promo' ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Upload className="w-3 h-3" />
+                        )}
+                        <span>{uploadingBanner === 'promo' ? 'Uploading...' : 'Upload to R2'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={uploadingBanner === 'promo'}
+                          onChange={(e) => handleBannerFileUpload('promo', e)}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setAssetPickerTarget('promo')}
+                        className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-brand-600 hover:underline"
+                      >
+                        Choose Existing
+                      </button>
+                    </div>
+                  </div>
                   <input
                     type="url"
                     value={cmsForm.promoImage}
@@ -1669,6 +1818,62 @@ export const AdminDashboard: React.FC = () => {
                     placeholder="/shop"
                     className="w-full bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-brand-500/30"
                   />
+                </div>
+              </div>
+
+              {/* Limited Time Deal Schedule Settings (IST) */}
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-brand-500" /> Limited Time Deal Schedule (IST — Asia/Kolkata)
+                  </label>
+                  <span className="text-[11px] text-slate-400">Countdown & visibility follow this window</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Start Date & Time (IST)</label>
+                    <input
+                      type="datetime-local"
+                      value={cmsForm.promoStartTime}
+                      onChange={e => setCmsForm(prev => ({ ...prev, promoStartTime: e.target.value }))}
+                      className="w-full bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">End Date & Time (IST)</label>
+                    <input
+                      type="datetime-local"
+                      value={cmsForm.promoEndTime}
+                      onChange={e => setCmsForm(prev => ({ ...prev, promoEndTime: e.target.value }))}
+                      className="w-full bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10px] text-slate-400 font-semibold mr-1">Quick End Presets (IST):</span>
+                  {[
+                    { label: '+12 Hours', hours: 12 },
+                    { label: '+24 Hours', hours: 24 },
+                    { label: '+48 Hours', hours: 48 },
+                    { label: '+7 Days', hours: 168 },
+                  ].map(preset => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        const now = Date.now();
+                        const target = formatTimestampToISTInput(now + preset.hours * 60 * 60 * 1000);
+                        setCmsForm(prev => ({
+                          ...prev,
+                          promoStartTime: prev.promoStartTime || formatTimestampToISTInput(now),
+                          promoEndTime: target,
+                        }));
+                      }}
+                      className="px-2.5 py-1 text-[10px] font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:border-brand-500 transition text-slate-700 dark:text-slate-300"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -2500,7 +2705,35 @@ export const AdminDashboard: React.FC = () => {
                     { label: 'CTA Button Link', key: 'heroCtaLink', placeholder: '/shop' },
                   ].map(({ label, key, placeholder }) => (
                     <div key={key}>
-                      <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">{label}</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-semibold text-slate-600 dark:text-slate-400">{label}</label>
+                        {key === 'heroImage' && (
+                          <div className="flex items-center gap-2">
+                            <label className="text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline cursor-pointer flex items-center gap-1">
+                              {uploadingBanner === 'hero' ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Upload className="w-3 h-3" />
+                              )}
+                              <span>{uploadingBanner === 'hero' ? 'Uploading...' : 'Upload to R2'}</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                disabled={uploadingBanner === 'hero'}
+                                onChange={(e) => handleBannerFileUpload('hero', e)}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setAssetPickerTarget('hero')}
+                              className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-brand-600 hover:underline"
+                            >
+                              Choose Existing
+                            </button>
+                          </div>
+                        )}
+                      </div>
                       <input type="text" value={(cmsForm as any)[key]} onChange={e => setCmsForm({ ...cmsForm, [key]: e.target.value })} placeholder={placeholder} className="w-full bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
                     </div>
                   ))}
@@ -2541,88 +2774,23 @@ export const AdminDashboard: React.FC = () => {
               </button>
             </form>
 
-            {/* ── Product Categories & Visual Assets Manager ── */}
-            <div className="mt-8 pt-8 border-t border-slate-200 dark:border-slate-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
-                    <ImageIcon className="w-4 h-4 text-brand-500" /> Product Categories & Visual Cards ({categories.length})
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Live database categories synced with the homepage and shop navigation. Update category names and image URLs with live MongoDB sync.
-                  </p>
-                </div>
+            {/* ── Categories Redirect Card ── */}
+            <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80">
+              <div>
+                <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <FolderTree className="w-4 h-4 text-brand-500" /> Dynamic Categories & Hierarchy ({categories.length})
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Manage nested categories, subcategories, images, ordering, and visibility in the dedicated Categories manager.
+                </p>
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {categories.map((cat) => {
-                  const draft = categoryDrafts[cat._id] || { name: cat.name, image: cat.image, description: cat.description || '' };
-                  const isSaving = savingCategoryId === cat._id;
-                  return (
-                    <div
-                      key={cat._id}
-                      className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-700/80 space-y-3"
-                    >
-                      <div className="flex gap-3">
-                        <div className="w-20 h-20 rounded-xl overflow-hidden bg-slate-200 dark:bg-slate-700 flex-shrink-0 border border-slate-300 dark:border-slate-600 relative">
-                          <img
-                            src={draft.image || cat.image}
-                            alt={cat.name}
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80';
-                            }}
-                          />
-                        </div>
-                        <div className="flex-1 space-y-2">
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Category Name</label>
-                            <input
-                              type="text"
-                              value={draft.name}
-                              onChange={(e) =>
-                                setCategoryDrafts((prev) => ({
-                                  ...prev,
-                                  [cat._id]: { ...draft, name: e.target.value },
-                                }))
-                              }
-                              className="w-full text-xs font-semibold bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-brand-500/30"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Image URL</label>
-                            <input
-                              type="text"
-                              value={draft.image}
-                              onChange={(e) =>
-                                setCategoryDrafts((prev) => ({
-                                  ...prev,
-                                  [cat._id]: { ...draft, image: e.target.value },
-                                }))
-                              }
-                              placeholder="https://images.unsplash.com/..."
-                              className="w-full text-xs bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-brand-500/30"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-1">
-                        <span className="text-[11px] font-mono text-slate-400">slug: /{cat.slug}</span>
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={() => handleUpdateCategory(cat._id)}
-                          className="px-3 py-1.5 bg-brand-600 hover:bg-brand-500 disabled:opacity-50 text-white font-bold text-xs rounded-lg shadow flex items-center gap-1.5 transition"
-                        >
-                          {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                          Update Category
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('categories')}
+                className="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-bold text-xs rounded-xl shadow-sm transition shrink-0"
+              >
+                Open Categories Manager →
+              </button>
             </div>
           </div>
         )}
@@ -2712,13 +2880,32 @@ export const AdminDashboard: React.FC = () => {
                 ))}
               </div>
 
-              {/* Category */}
+              {/* Hierarchical Category Selector */}
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Category *</label>
-                <select required value={productForm.category} onChange={e => setProductForm({ ...productForm, category: e.target.value })} className="w-full bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500/30 text-slate-800 dark:text-slate-200">
+                <select
+                  required
+                  value={productForm.category}
+                  onChange={e => setProductForm({ ...productForm, category: e.target.value })}
+                  className="w-full bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500/30 text-slate-800 dark:text-slate-200 font-mono"
+                >
                   <option value="">Select Category</option>
-                  {categories.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
+                  {flattenHierarchyOptions(buildCategoryTree(categories, true), {
+                    disableInactive: true,
+                  }).map(opt => (
+                    <option key={opt._id} value={opt._id} disabled={opt.disabled}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
+                {productForm.category && (
+                  <p className="text-[11px] text-brand-600 dark:text-brand-400 font-semibold mt-1">
+                    Path:{' '}
+                    {getCategoryAncestors(categories, productForm.category)
+                      .map(a => a.name)
+                      .join(' → ') || 'Selected'}
+                  </p>
+                )}
               </div>
 
               {/* Pricing */}
@@ -2855,9 +3042,18 @@ export const AdminDashboard: React.FC = () => {
                   <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <ImageIcon className="w-4 h-4 text-brand-500" /> Product Images ({productForm.images.length})
                   </label>
-                  <button type="button" onClick={() => setShowImageUrlInput(!showImageUrlInput)} className="text-brand-600 text-xs hover:underline">
-                    {showImageUrlInput ? 'Hide URL Input' : '+ Add Image via URL'}
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setAssetPickerTarget('product')}
+                      className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-brand-600 hover:underline"
+                    >
+                      Choose Existing
+                    </button>
+                    <button type="button" onClick={() => setShowImageUrlInput(!showImageUrlInput)} className="text-brand-600 text-xs hover:underline">
+                      {showImageUrlInput ? 'Hide URL Input' : '+ Add Image via URL'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Thumbnail list */}
@@ -2865,7 +3061,7 @@ export const AdminDashboard: React.FC = () => {
                   <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 pt-1">
                     {productForm.images.map((img, idx) => (
                       <div key={idx} className="relative group rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 aspect-square">
-                        <img src={img} alt={`Product ${idx}`} className="w-full h-full object-cover" />
+                        <img src={getImageUrl(img)} alt={`Product ${idx}`} loading="lazy" className="w-full h-full object-cover" />
                         {idx === 0 && (
                           <span className="absolute top-1 left-1 bg-brand-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow">
                             COVER
@@ -3072,12 +3268,12 @@ export const AdminDashboard: React.FC = () => {
                 <select
                   value={bulkDeliveryCategory}
                   onChange={e => setBulkDeliveryCategory(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                  className="w-full bg-slate-50 dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-mono"
                 >
                   <option value="">All Categories ({products.length} Products)</option>
-                  {categories.map(cat => (
-                    <option key={cat._id} value={cat._id}>
-                      {cat.name} ({products.filter(p => (typeof p.category === 'object' ? p.category?._id : p.category) === cat._id).length} products)
+                  {flattenHierarchyOptions(buildCategoryTree(categories, true)).map(opt => (
+                    <option key={opt._id} value={opt._id}>
+                      {opt.label}
                     </option>
                   ))}
                 </select>
@@ -3408,6 +3604,28 @@ export const AdminDashboard: React.FC = () => {
       {invoiceModalOrder && (
         <InvoiceModal order={invoiceModalOrder} onClose={() => setInvoiceModalOrder(null)} />
       )}
+
+      {/* Optional Reusable Image Asset Picker */}
+      <ImageAssetPicker
+        isOpen={Boolean(assetPickerTarget)}
+        onClose={() => setAssetPickerTarget(null)}
+        onSelect={(asset) => {
+          if (assetPickerTarget === 'product') {
+            setProductForm(prev => {
+              const existing = prev.images.filter(img => !img.includes('images.unsplash.com'));
+              if (existing.includes(asset.url)) return prev;
+              return { ...prev, images: [...existing, asset.url] };
+            });
+            show('Existing image reused for product!');
+          } else if (assetPickerTarget === 'hero') {
+            setCmsForm(prev => ({ ...prev, heroImage: asset.url }));
+            show('Existing image selected for Hero Banner!');
+          } else if (assetPickerTarget === 'promo') {
+            setCmsForm(prev => ({ ...prev, promoImage: asset.url }));
+            show('Existing image selected for Promo Banner!');
+          }
+        }}
+      />
     </div>
   );
 };

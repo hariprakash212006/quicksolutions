@@ -66,6 +66,7 @@ export const createOrderSchema = z.object({
     .optional(),
   paymentMethod: z.enum(['UPI', 'Card', 'NetBanking', 'Wallet', 'COD']),
   couponCode: z.string().nullish(),
+  expectedItemsPrice: z.number().nonnegative().optional(),
 }).refine(
   (data) => data.shippingAddressId || data.shippingAddress,
   { message: 'Either shippingAddressId or shippingAddress is required' }

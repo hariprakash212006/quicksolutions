@@ -16,6 +16,7 @@ import {
   sendRefundProcessed,
 } from '../utils/notificationService';
 import { escapeRegex } from '../utils/security';
+import { applyActiveDealToProduct } from '../utils/dealUtils';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -28,7 +29,7 @@ const generateOrderNumber = (): string => {
 // ── Create Order (Atomic Stock + Server-Authoritative Pricing) ────────────────
 
 export const createOrder = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const { orderItems, shippingAddress, shippingAddressId, paymentMethod, couponCode } = req.body;
+  const { orderItems, shippingAddress, shippingAddressId, paymentMethod, couponCode, expectedItemsPrice } = req.body;
 
   // Resolve shipping address
   let resolvedAddress = shippingAddress;
@@ -39,6 +40,9 @@ export const createOrder = asyncHandler(async (req: AuthRequest, res: Response) 
     resolvedAddress = addr;
   }
   if (!resolvedAddress) throw new AppError('Shipping address is required.', 400);
+
+  const nowMs = Date.now();
+  const cmsConfig = await CMSConfig.findOne().lean();
 
   let itemsPrice = 0;
   let shippingPrice = 0;
@@ -69,19 +73,29 @@ export const createOrder = asyncHandler(async (req: AuthRequest, res: Response) 
 
       if (!product.isCODEnabled) codBlocked = true;
 
-      itemsPrice += product.sellingPrice * item.quantity;
+      const resolvedProduct = applyActiveDealToProduct(product, cmsConfig?.dealOfTheDay as any, nowMs);
+      const unitPrice = resolvedProduct.sellingPrice;
+
+      itemsPrice += unitPrice * item.quantity;
 
       validatedItems.push({
         product: product._id,
         name: product.name,
         image: product.images[0],
         SKU: product.SKU,
-        price: product.sellingPrice,
+        price: unitPrice,
         deliveryCharge: product.deliveryCharge,
         quantity: item.quantity,
         isReturnable: product.isReturnable,
         isCODEnabled: product.isCODEnabled,
       });
+    }
+
+    if (expectedItemsPrice !== undefined && Math.abs(itemsPrice - expectedItemsPrice) > 0.01) {
+      throw new AppError(
+        'Product or deal pricing has changed since your cart was loaded. Please review your updated total and try again.',
+        409
+      );
     }
 
     if (paymentMethod === 'COD' && codBlocked) {
@@ -96,7 +110,7 @@ export const createOrder = asyncHandler(async (req: AuthRequest, res: Response) 
       couponDoc = await Coupon.findOne({ code: couponCode.toUpperCase(), isActive: true });
 
       if (!couponDoc) throw new AppError('Invalid or inactive coupon code.', 400);
-      if (new Date() > couponDoc.expiryDate) throw new AppError('This coupon has expired.', 400);
+      if (nowMs >= new Date(couponDoc.expiryDate).getTime()) throw new AppError('This coupon has expired.', 400);
       if (itemsPrice < couponDoc.minOrderValue) {
         throw new AppError(`Minimum order value of ₹${couponDoc.minOrderValue} required for this coupon.`, 400);
       }
@@ -122,7 +136,6 @@ export const createOrder = asyncHandler(async (req: AuthRequest, res: Response) 
     }
 
     // ── Dynamic Shipping Price Calculation ──────────────────────────────────────
-    const cmsConfig = await CMSConfig.findOne().lean();
     const shippingSettings = cmsConfig?.shippingConfig || {
       allProductsFreeShipping: false,
       freeShippingThreshold: 2000,

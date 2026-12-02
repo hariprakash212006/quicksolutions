@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, ShoppingBag, Trash2, ArrowRight, ShieldCheck, Zap } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useNavigate } from 'react-router-dom';
+import { getImageUrl } from '../../utils/imageUrl';
 
 export const CartDrawer: React.FC = () => {
   const { cart, isCartOpen, setIsCartOpen, removeFromCart, updateQuantity, subtotal, total, shipping, shippingConfig } = useCart();
@@ -116,8 +117,9 @@ export const CartDrawer: React.FC = () => {
                     >
                       <div className="w-16 h-16 shrink-0 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center p-1.5">
                         <img
-                          src={product.images[0]}
+                          src={getImageUrl(product.images?.[0])}
                           alt={product.name}
+                          loading="lazy"
                           className="w-full h-full object-contain"
                         />
                       </div>

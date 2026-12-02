@@ -8,6 +8,7 @@ import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Order } from '../types';
 import { InvoiceModal } from '../components/common/InvoiceModal';
+import { getImageUrl } from '../utils/imageUrl';
 
 export const Account: React.FC = () => {
   const { user, logout, loading: authLoading, refreshUser } = useAuth();
@@ -292,7 +293,7 @@ export const Account: React.FC = () => {
                   {ord.orderItems.map((item, idx) => (
                     <div key={idx} className="flex items-center justify-between text-xs bg-slate-50/50 dark:bg-slate-800/20 p-3 rounded-xl gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <img src={item.image} alt={item.name} className="w-12 h-12 object-cover rounded-lg bg-white border border-slate-200 shrink-0" />
+                        <img src={getImageUrl(item.image)} alt={item.name} loading="lazy" className="w-12 h-12 object-cover rounded-lg bg-white border border-slate-200 shrink-0" />
                         <div className="min-w-0">
                           <p className="font-bold text-slate-800 dark:text-slate-200 line-clamp-2 leading-snug">{item.name}</p>
                           <p className="text-slate-400 text-[11px] mt-0.5">Qty: {item.quantity} • Unit Price: ₹{item.price.toLocaleString('en-IN')}</p>
@@ -564,8 +565,9 @@ export const Account: React.FC = () => {
                       <div>
                         <div className="relative aspect-square rounded-xl overflow-hidden bg-white dark:bg-slate-800/80 p-2 sm:p-4 mb-2 sm:mb-3 flex items-center justify-center">
                           <img
-                            src={prod.images?.[0] || 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=400'}
+                            src={getImageUrl(prod.images?.[0]) || 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=400'}
                             alt={prod.name}
+                            loading="lazy"
                             className="w-full h-full object-contain"
                           />
                           {prod.discount > 0 && (
