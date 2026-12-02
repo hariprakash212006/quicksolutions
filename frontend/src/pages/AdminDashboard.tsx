@@ -1764,7 +1764,7 @@ export const AdminDashboard: React.FC = () => {
                         ) : (
                           <Upload className="w-3 h-3" />
                         )}
-                        <span>{uploadingBanner === 'promo' ? 'Uploading...' : 'Upload to R2'}</span>
+                        <span>{uploadingBanner === 'promo' ? 'Uploading...' : 'Upload Image'}</span>
                         <input
                           type="file"
                           accept="image/*"
@@ -2715,7 +2715,7 @@ export const AdminDashboard: React.FC = () => {
                               ) : (
                                 <Upload className="w-3 h-3" />
                               )}
-                              <span>{uploadingBanner === 'hero' ? 'Uploading...' : 'Upload to R2'}</span>
+                              <span>{uploadingBanner === 'hero' ? 'Uploading...' : 'Upload Image'}</span>
                               <input
                                 type="file"
                                 accept="image/*"

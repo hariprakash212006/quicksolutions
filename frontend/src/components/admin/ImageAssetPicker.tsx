@@ -76,7 +76,7 @@ export const ImageAssetPicker: React.FC<ImageAssetPickerProps> = ({
               {title}
             </h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Reuse previously uploaded Cloudflare R2 assets ({total} stored)
+              Reuse previously uploaded Cloudinary image assets ({total} stored)
             </p>
           </div>
           <button

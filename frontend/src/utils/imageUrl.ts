@@ -16,7 +16,7 @@ export const extractImageUrl = (input: ImageInput): string => {
 
 /**
  * Normalizes any image URL for customer delivery:
- * 1. Cloudflare R2 URLs (https://...) are served directly from Cloudflare Edge CDN.
+ * 1. Cloudinary CDN URLs (https://res.cloudinary.com/...) are served directly.
  * 2. External CDN URLs (Unsplash, etc.) are served directly.
  * 3. Legacy relative paths (/uploads/...) are prefixed with API_BASE_URL if present.
  */
@@ -26,7 +26,7 @@ export const getImageUrl = (url?: ImageInput): string => {
     return DEFAULT_FALLBACK_IMAGE;
   }
 
-  // Already a full Cloudflare R2 / CDN / external URL
+  // Already a full Cloudinary / CDN / external URL
   if (/^https?:\/\//i.test(raw)) {
     return raw;
   }
