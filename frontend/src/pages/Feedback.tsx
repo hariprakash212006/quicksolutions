@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { Star, MessageSquareQuote } from 'lucide-react';
+import { useCMSQuery } from '../hooks/useStoreQueries';
 
 interface Review {
   _id: string;
@@ -12,6 +13,8 @@ interface Review {
 }
 
 export const Feedback: React.FC = () => {
+  const { data: cms } = useCMSQuery();
+  const businessName = cms?.businessInfo?.name?.trim() || 'Quick Solutions';
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
   const { user } = useAuth();
@@ -79,7 +82,7 @@ export const Feedback: React.FC = () => {
         </div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">Customer Feedback</h1>
         <p className="text-slate-500 text-xs sm:text-sm max-w-lg mx-auto">
-          Read what our valued customers have to say about their experience with Quick Solutions For U.
+          Read what our valued customers have to say about their experience with {businessName}.
         </p>
       </div>
 

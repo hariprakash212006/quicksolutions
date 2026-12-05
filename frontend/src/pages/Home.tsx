@@ -8,16 +8,26 @@ import {
 import { Link } from 'react-router-dom';
 import { ProductCard } from '../components/product/ProductCard';
 import { DealOfTheDay } from '../components/home/DealOfTheDay';
-import axios from 'axios';
-import type { Product, CMSConfig } from '../types';
+import {
+  HeroSkeleton,
+  CategoryGridSkeleton,
+  ProductCardSkeleton,
+  SlowLoadingNotice,
+  StoreErrorState,
+  StoreEmptyState,
+} from '../components/common/StoreLoadingExperience';
+import {
+  useCMSQuery,
+  useCategoriesTreeQuery,
+  useHomeProductsQuery,
+  useProgressiveLoadingState,
+} from '../hooks/useStoreQueries';
 import { extractImageUrl, getImageUrl } from '../utils/imageUrl';
 import {
   calculateCountdown,
-  DEALS_UPDATED_EVENT,
   evaluateDealWindow,
   getAuthoritativeNowMs,
   notifyDealsUpdated,
-  syncServerTime,
   type CountdownBreakdown,
 } from '../utils/dealUtils';
 
@@ -48,7 +58,7 @@ const Counter: React.FC<{ to: number; suffix?: string }> = ({ to, suffix = '' })
 };
 
 /* ─────────────── Brands Marquee ─────────────── */
-const brands = ['CP Plus', 'Hikvision', 'Dahua', 'Aqua Fresh', 'Seagate', 'Kent', 'Tata Solar', 'Luminous', 'Waaree'];
+  const brands = ['CP Plus', 'Hikvision', 'Dahua', 'Aqua Fresh', 'Seagate', 'Kent', 'Tata Solar', 'Luminous', 'Waaree'];
 const BrandsMarquee: React.FC = () => (
   <div className="relative overflow-hidden py-10 border-y border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-900/20 select-none">
     <div className="flex items-center gap-24 animate-marquee whitespace-nowrap">
@@ -63,19 +73,6 @@ const BrandsMarquee: React.FC = () => (
     </div>
     <div className="pointer-events-none absolute inset-y-0 left-0 w-32 bg-gradient-to-r from-slate-50 dark:from-slate-900 to-transparent" />
     <div className="pointer-events-none absolute inset-y-0 right-0 w-32 bg-gradient-to-l from-slate-50 dark:from-slate-900 to-transparent" />
-  </div>
-);
-
-/* ─────────────── Skeleton Card ─────────────── */
-const SkeletonCard: React.FC = () => (
-  <div className="rounded-3xl snap-center shrink-0 w-[75vw] sm:w-[40vw] lg:w-auto overflow-hidden border border-slate-200/60 dark:border-slate-800/60 bg-white dark:bg-slate-900/50">
-    <div className="skeleton aspect-[4/3]" />
-    <div className="p-5 space-y-3">
-      <div className="skeleton h-3 rounded-full w-1/3" />
-      <div className="skeleton h-5 rounded-full w-4/5" />
-      <div className="skeleton h-5 rounded-full w-2/3" />
-      <div className="skeleton h-10 rounded-full w-full mt-4" />
-    </div>
   </div>
 );
 
@@ -167,7 +164,7 @@ const RealtimePromoBanner: React.FC<PromoBannerProps> = ({ banner, phone }) => {
 
   const couponCode = banner.couponCode || 'QUICK500';
   const discountTag = banner.discountTag || 'FLAT ₹500 OFF';
-  const whatsappNumber = (phone || '91 70103 32353').replace(/\D/g, '');
+  const whatsappNumber = (phone || '').replace(/\D/g, '');
 
   const handleCopy = () => {
     navigator.clipboard.writeText(couponCode);
@@ -386,58 +383,80 @@ const RealtimePromoBanner: React.FC<PromoBannerProps> = ({ banner, phone }) => {
 
 /* ═══════════════════════════════════════════════ */
 export const Home: React.FC = () => {
-  const [featuredProducts, setFeaturedProducts] = useState<Product[]>([]);
-  const [bestSellers, setBestSellers] = useState<Product[]>([]);
-  const [cms, setCms] = useState<CMSConfig | null>(null);
-  const [dbCategories, setDbCategories] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cmsQuery = useCMSQuery();
+  const categoriesQuery = useCategoriesTreeQuery();
+  const featuredQuery = useHomeProductsQuery('featured');
+  const bestSellersQuery = useHomeProductsQuery('bestSeller');
+
+  const cms = cmsQuery.data ?? null;
+  const dbCategories = categoriesQuery.data?.tree ?? [];
+  const featuredProducts = featuredQuery.data ?? [];
+  const bestSellers = bestSellersQuery.data ?? [];
+
+  const cmsState = useProgressiveLoadingState({
+    isPending: cmsQuery.isPending,
+    isFetching: cmsQuery.isFetching,
+    isError: cmsQuery.isError,
+    hasData: Boolean(cms),
+    failureCount: cmsQuery.failureCount,
+  });
+
+  const categoriesState = useProgressiveLoadingState({
+    isPending: categoriesQuery.isPending,
+    isFetching: categoriesQuery.isFetching,
+    isError: categoriesQuery.isError,
+    hasData: Boolean(categoriesQuery.data),
+    failureCount: categoriesQuery.failureCount,
+  });
+
+  const featuredState = useProgressiveLoadingState({
+    isPending: featuredQuery.isPending,
+    isFetching: featuredQuery.isFetching,
+    isError: featuredQuery.isError,
+    hasData: Boolean(featuredQuery.data),
+    failureCount: featuredQuery.failureCount,
+  });
+
+  const bestSellersState = useProgressiveLoadingState({
+    isPending: bestSellersQuery.isPending,
+    isFetching: bestSellersQuery.isFetching,
+    isError: bestSellersQuery.isError,
+    hasData: Boolean(bestSellersQuery.data),
+    failureCount: bestSellersQuery.failureCount,
+  });
+
+  const isGlobalBackendDown =
+    cmsState.isFatalError &&
+    categoriesState.isFatalError &&
+    featuredState.isFatalError &&
+    bestSellersState.isFatalError;
+
+  const isAnyRetrying =
+    cmsQuery.isFetching ||
+    categoriesQuery.isFetching ||
+    featuredQuery.isFetching ||
+    bestSellersQuery.isFetching;
+
+  const handleRetryStore = () => {
+    cmsQuery.refetch();
+    categoriesQuery.refetch();
+    featuredQuery.refetch();
+    bestSellersQuery.refetch();
+  };
+
   const { scrollY } = useScroll();
   const heroY = useTransform(scrollY, [0, 500], [0, 150]);
   const heroOpacity = useTransform(scrollY, [0, 300], [1, 0]);
 
-  useEffect(() => {
-    const loadHomeData = async () => {
-      try {
-        const cacheBust = { _t: Date.now() };
-        const [featRes, bestRes, cmsRes, catRes] = await Promise.all([
-          axios.get('/api/products?featured=true&limit=4', { params: cacheBust }),
-          axios.get('/api/products?bestSeller=true&limit=4', { params: cacheBust }),
-          axios.get('/api/cms', { params: cacheBust }),
-          axios.get('/api/categories/tree'),
-        ]);
-        const serverTs = cmsRes.data?.serverTime || featRes.data?.serverTime || bestRes.data?.serverTime;
-        if (serverTs) syncServerTime(serverTs);
-        if (featRes.data.success) setFeaturedProducts(featRes.data.products);
-        if (bestRes.data.success) setBestSellers(bestRes.data.products);
-        if (cmsRes.data.success) setCms(cmsRes.data.cms);
-        if (catRes.data.success) setDbCategories(catRes.data.tree || catRes.data.categories || []);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadHomeData();
-
-    const handleDealsChanged = () => loadHomeData();
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') loadHomeData();
-    };
-    window.addEventListener(DEALS_UPDATED_EVENT, handleDealsChanged);
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      window.removeEventListener(DEALS_UPDATED_EVENT, handleDealsChanged);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, []);
-
-  const heroBanner = cms?.heroBanners[0] || {
+  const heroBanner = cms?.heroBanners?.[0] || {
     title: 'Next-Gen Security & Pure RO Systems',
     subtitle: 'Protect your family and business with 5MP Full-Color Night Vision Cameras & 14-Stage Copper RO Purifiers. Original manufacturer warranty with certified doorstep installation.',
-    image: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=2000&auto=format&fit=crop&q=80',
+    image: '',
     ctaText: 'Explore Collection',
     ctaLink: '/shop',
   };
+
+  const whatsappDigits = (cms?.businessInfo?.whatsapp || cms?.businessInfo?.phone || '').replace(/\D/g, '');
 
   const getCategoryMeta = (slug: string, idx: number) => {
     const accents = ['bg-cyan-500', 'bg-blue-500', 'bg-purple-500', 'bg-yellow-500', 'bg-emerald-500', 'bg-amber-500'];
@@ -481,123 +500,128 @@ export const Home: React.FC = () => {
     <div className="space-y-24 pb-24">
 
       {/* ── Cinematic Hero ── */}
-      <section className="relative min-h-[520px] sm:h-[85vh] sm:min-h-[600px] py-14 sm:py-0 flex items-center justify-center overflow-hidden bg-slate-900">
-        <motion.div style={{ y: heroY, opacity: heroOpacity }} className="absolute inset-0 z-0">
-          <img
-            src={getImageUrl(heroBanner.image)}
-            loading="lazy"
-            alt="Hero Background"
-            className="w-full h-full object-cover opacity-70"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/60 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-slate-900/80 via-transparent to-transparent" />
-        </motion.div>
-
-        <div className="max-w-7xl mx-auto px-4 w-full relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, ease: 'easeOut' }}
-            className="lg:col-span-7 space-y-8"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: 0.3, duration: 0.5 }}
-              className="inline-flex items-center gap-3 glass-dark px-4 py-2 rounded-full border-brand-500/30"
-            >
-              <img 
-                src="/logo/logo.png" 
-                alt="Quick Solutions" 
-                className="w-6 h-6 object-contain drop-shadow-sm" 
+      {cmsState.isActivelyLoading ? (
+        <HeroSkeleton stage={cmsState.stage} />
+      ) : (
+        <section className="relative min-h-[520px] sm:h-[85vh] sm:min-h-[600px] py-14 sm:py-0 flex items-center justify-center overflow-hidden bg-slate-900">
+          <motion.div style={{ y: heroY, opacity: heroOpacity }} className="absolute inset-0 z-0">
+            {heroBanner.image ? (
+              <img
+                src={getImageUrl(heroBanner.image)}
+                loading="eager"
+                alt={heroBanner.title || 'Hero Background'}
+                className="w-full h-full object-cover opacity-70"
               />
-              <span className="flex h-2 w-2 relative">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-500"></span>
-              </span>
-              <span className="text-xs font-bold tracking-widest text-slate-300 uppercase">Trusted By 500+ Businesses</span>
-            </motion.div>
-
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-[1.1] text-white">
-              {heroBanner.title}
-            </h1>
-
-            <p className="text-sm sm:text-lg md:text-xl text-slate-300 leading-relaxed max-w-2xl font-light">
-              {heroBanner.subtitle}
-            </p>
-
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5 pt-3 sm:pt-4">
-              <Link
-                to={heroBanner.ctaLink || '/shop'}
-                className="group relative bg-white text-slate-900 font-bold px-6 sm:px-8 py-3.5 sm:py-4 rounded-full overflow-hidden transition-transform hover:scale-105 active:scale-95 shadow-premium text-center flex items-center justify-center"
-              >
-                <div className="absolute inset-0 bg-slate-100 transform translate-y-full group-hover:translate-y-0 transition-transform duration-300 ease-out" />
-                <span className="relative flex items-center gap-2">
-                  {heroBanner.ctaText || 'Explore Collection'}
-                  <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                </span>
-              </Link>
-              <a
-                href={`https://wa.me/${cms?.businessInfo?.phone?.replace(/\D/g, '') || '91 70103 32353'}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-center gap-2.5 sm:gap-3 bg-slate-800/80 hover:bg-slate-700/80 text-white font-bold px-6 sm:px-8 py-3.5 sm:py-4 rounded-full transition-all border border-slate-700 backdrop-blur-md hover:border-emerald-500 hover:text-emerald-400 text-center"
-              >
-                <MessageCircle className="w-5 h-5" /> Expert Advice
-              </a>
-            </div>
+            ) : (
+              <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-900 to-brand-950" />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/60 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-slate-900/80 via-transparent to-transparent" />
           </motion.div>
 
-          {/* Hero Right Brand Showcase (Desktop) */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.2, ease: 'easeOut' }}
-            className="hidden lg:flex lg:col-span-5 justify-center items-center"
-          >
-            <div className="relative group w-full max-w-md p-8 rounded-3xl bg-slate-900/60 backdrop-blur-2xl border border-white/10 shadow-2xl overflow-hidden text-center flex flex-col items-center space-y-6">
-              {/* Ambient Glow */}
-              <div className="absolute -top-20 -right-20 w-48 h-48 bg-brand-500/20 rounded-full blur-3xl pointer-events-none group-hover:bg-brand-500/30 transition-all duration-500" />
-              <div className="absolute -bottom-20 -left-20 w-48 h-48 bg-cyan-500/20 rounded-full blur-3xl pointer-events-none" />
-
-              <div className="relative">
+          <div className="max-w-7xl mx-auto px-4 w-full relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, ease: 'easeOut' }}
+              className="lg:col-span-7 space-y-8"
+            >
+              <div className="inline-flex items-center gap-3 glass-dark px-4 py-2 rounded-full border-brand-500/30">
                 <img
                   src="/logo/logo.png"
-                  alt="Quick Solutions - All Solutions At One Call"
-                  className="w-36 h-36 object-contain drop-shadow-[0_10px_25px_rgba(255,255,255,0.18)] transition-transform duration-500 group-hover:scale-105"
+                  alt="Quick Solutions"
+                  className="w-6 h-6 object-contain drop-shadow-sm"
                 />
+                <span className="flex h-2 w-2 relative">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-500"></span>
+                </span>
+                <span className="text-xs font-bold tracking-widest text-slate-300 uppercase">Trusted By 500+ Businesses</span>
               </div>
 
-              <div className="space-y-2">
-                <h3 className="text-2xl font-black text-white tracking-tight">
-                  Quick Solutions
-                </h3>
-                <p className="text-xs font-bold text-brand-400 uppercase tracking-widest">
-                  All Solutions At One Call
-                </p>
-                <p className="text-sm text-slate-300 leading-relaxed max-w-xs">
-                  Authorized CCTV surveillance, solar panel systems & RO water purifiers with certified doorstep installation.
-                </p>
-              </div>
+              <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-[1.1] text-white">
+                {heroBanner.title}
+              </h1>
 
-              <div className="w-full pt-4 border-t border-white/10 grid grid-cols-3 gap-2 text-center">
-                <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5">
-                  <div className="text-base font-black text-white">100%</div>
-                  <div className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Original</div>
+              <p className="text-sm sm:text-lg md:text-xl text-slate-300 leading-relaxed max-w-2xl font-light">
+                {heroBanner.subtitle}
+              </p>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5 pt-3 sm:pt-4">
+                <Link
+                  to={heroBanner.ctaLink || '/shop'}
+                  className="group relative bg-white text-slate-900 font-bold px-6 sm:px-8 py-3.5 sm:py-4 rounded-full overflow-hidden transition-transform hover:scale-105 active:scale-95 shadow-premium text-center flex items-center justify-center"
+                >
+                  <div className="absolute inset-0 bg-slate-100 transform translate-y-full group-hover:translate-y-0 transition-transform duration-300 ease-out" />
+                  <span className="relative flex items-center gap-2">
+                    {heroBanner.ctaText || 'Explore Collection'}
+                    <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
+                  </span>
+                </Link>
+                {whatsappDigits && (
+                  <a
+                    href={`https://wa.me/${whatsappDigits}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-2.5 sm:gap-3 bg-slate-800/80 hover:bg-slate-700/80 text-white font-bold px-6 sm:px-8 py-3.5 sm:py-4 rounded-full transition-all border border-slate-700 backdrop-blur-md hover:border-emerald-500 hover:text-emerald-400 text-center"
+                  >
+                    <MessageCircle className="w-5 h-5" /> Expert Advice
+                  </a>
+                )}
+              </div>
+            </motion.div>
+
+            {/* Hero Right Brand Showcase (Desktop) */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ duration: 0.45, delay: 0.1, ease: 'easeOut' }}
+              className="hidden lg:flex lg:col-span-5 justify-center items-center"
+            >
+              <div className="relative group w-full max-w-md p-8 rounded-3xl bg-slate-900/60 backdrop-blur-2xl border border-white/10 shadow-2xl overflow-hidden text-center flex flex-col items-center space-y-6">
+                {/* Ambient Glow */}
+                <div className="absolute -top-20 -right-20 w-48 h-48 bg-brand-500/20 rounded-full blur-3xl pointer-events-none group-hover:bg-brand-500/30 transition-all duration-500" />
+                <div className="absolute -bottom-20 -left-20 w-48 h-48 bg-cyan-500/20 rounded-full blur-3xl pointer-events-none" />
+
+                <div className="relative">
+                  <img
+                    src="/logo/logo.png"
+                    alt="Quick Solutions - All Solutions At One Call"
+                    className="w-36 h-36 object-contain drop-shadow-[0_10px_25px_rgba(255,255,255,0.18)] transition-transform duration-500 group-hover:scale-105"
+                  />
                 </div>
-                <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5">
-                  <div className="text-base font-black text-brand-400">Doorstep</div>
-                  <div className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Install</div>
+
+                <div className="space-y-2">
+                  <h3 className="text-2xl font-black text-white tracking-tight">
+                    {cms?.businessInfo?.name || 'Quick Solutions'}
+                  </h3>
+                  <p className="text-xs font-bold text-brand-400 uppercase tracking-widest">
+                    All Solutions At One Call
+                  </p>
+                  <p className="text-sm text-slate-300 leading-relaxed max-w-xs">
+                    Authorized CCTV surveillance, solar panel systems & RO water purifiers with certified doorstep installation.
+                  </p>
                 </div>
-                <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5">
-                  <div className="text-base font-black text-emerald-400">24/7</div>
-                  <div className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Support</div>
+
+                <div className="w-full pt-4 border-t border-white/10 grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5">
+                    <div className="text-base font-black text-white">100%</div>
+                    <div className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Original</div>
+                  </div>
+                  <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5">
+                    <div className="text-base font-black text-brand-400">Doorstep</div>
+                    <div className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Install</div>
+                  </div>
+                  <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5">
+                    <div className="text-base font-black text-emerald-400">24/7</div>
+                    <div className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Support</div>
+                  </div>
                 </div>
               </div>
-            </div>
-          </motion.div>
-        </div>
-      </section>
+            </motion.div>
+          </div>
+        </section>
+      )}
 
       {/* ── Premium Trust Strip ── */}
       <section className="max-w-7xl mx-auto px-4 -mt-10 sm:-mt-16 relative z-20">
@@ -629,90 +653,143 @@ export const Home: React.FC = () => {
 
       </section>
 
-      {/* ── Category Grid ── */}
-      <section className="max-w-7xl mx-auto px-4">
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-4">
-          <div className="space-y-2">
-            <span className="section-label">Collections</span>
-            <h2 className="text-3xl md:text-5xl font-black text-slate-900 dark:text-white tracking-tight">Shop By Category</h2>
-          </div>
-          <Link to="/shop" className="text-sm font-bold text-brand-600 dark:text-brand-400 hover:text-brand-500 transition-colors flex items-center gap-2 group uppercase tracking-widest">
-            View All <ArrowRight className="w-4 h-4 group-hover:translate-x-2 transition-transform" />
-          </Link>
-        </div>
-
-        <div className="flex overflow-x-auto touch-scroll snap-x snap-mandatory flex-nowrap pb-6 gap-4 md:grid md:grid-cols-3 lg:grid-cols-6 md:gap-4 lg:gap-5 md:pb-0 scrollbar-hide -mx-4 px-4 md:mx-0 md:px-0">
-          {categories.map((cat, i) => (
-            <motion.div
-              key={cat.to}
-              className="snap-center shrink-0 w-[75vw] sm:w-[40vw] md:w-auto"
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, margin: "-100px" }}
-              transition={{ delay: i * 0.1, duration: 0.5 }}
-            >
-              <Link
-                to={cat.to}
-                className="group relative h-48 sm:h-64 md:h-72 rounded-2xl sm:rounded-3xl overflow-hidden flex flex-col justify-end bg-slate-900 text-white shadow-soft hover:shadow-premium transition-all duration-500 block"
-              >
-                <img
-                  src={getImageUrl(cat.image)}
-                  alt={cat.label}
-                  loading="lazy"
-                  decoding="async"
-                  onError={(e) => {
-                    e.currentTarget.src = 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80';
-                  }}
-                  className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover:opacity-40 group-hover:scale-110 transition-all duration-700 ease-out"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/40 to-transparent" />
-                
-                <div className="relative z-10 p-4 sm:p-8 transform translate-y-0 sm:translate-y-4 group-hover:translate-y-0 transition-transform duration-500">
-                  <div className={`mb-2 sm:mb-4 w-8 h-8 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl ${cat.accent} flex items-center justify-center text-white shadow-lg`}>
-                    <div className="scale-75 sm:scale-100">{cat.icon}</div>
-                  </div>
-                  <h3 className="font-black text-sm sm:text-2xl leading-tight mb-1 sm:mb-2">{cat.label}</h3>
-                  <span className="text-[10px] sm:text-xs font-bold text-slate-300 uppercase tracking-widest flex items-center gap-1 sm:gap-2 sm:opacity-0 group-hover:opacity-100 transition-opacity duration-300 sm:delay-100">
-                    {cat.sub} <ArrowRight className="w-2 h-2 sm:w-3 sm:h-3" />
-                  </span>
-                </div>
+      {isGlobalBackendDown ? (
+        <section className="max-w-3xl mx-auto px-4">
+          <StoreErrorState onRetry={handleRetryStore} isRetrying={isAnyRetrying} />
+        </section>
+      ) : (
+        <>
+          {/* ── Category Grid ── */}
+          <section className="max-w-7xl mx-auto px-4">
+            <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-4">
+              <div className="space-y-2">
+                <span className="section-label">Collections</span>
+                <h2 className="text-3xl md:text-5xl font-black text-slate-900 dark:text-white tracking-tight">Shop By Category</h2>
+              </div>
+              <Link to="/shop" className="text-sm font-bold text-brand-600 dark:text-brand-400 hover:text-brand-500 transition-colors flex items-center gap-2 group uppercase tracking-widest">
+                View All <ArrowRight className="w-4 h-4 group-hover:translate-x-2 transition-transform" />
               </Link>
-            </motion.div>
-          ))}
-        </div>
-      </section>
-
-      {/* ── Featured Products ── */}
-      <section className="bg-slate-100/50 dark:bg-slate-900/20 py-24 border-y border-slate-200/50 dark:border-slate-800/50">
-        <div className="max-w-7xl mx-auto px-4">
-            <div className="flex flex-col md:flex-row md:items-end justify-between mb-12 gap-4">
-            <div className="space-y-2">
-                <span className="section-label bg-brand-600 text-white border-brand-500 dark:bg-brand-600">Featured</span>
-                <h2 className="text-3xl md:text-5xl font-black text-slate-900 dark:text-white tracking-tight">Premium Selection</h2>
-            </div>
-            <Link to="/shop?featured=true" className="text-sm font-bold text-brand-600 dark:text-brand-400 hover:text-brand-500 transition-colors flex items-center gap-2 group uppercase tracking-widest">
-                Explore All <ArrowRight className="w-4 h-4 group-hover:translate-x-2 transition-transform" />
-            </Link>
             </div>
 
-            <div className="flex overflow-x-auto snap-x snap-mandatory flex-nowrap pb-6 gap-4 lg:grid lg:grid-cols-4 sm:gap-6 lg:gap-8 lg:pb-0 scrollbar-hide -mx-4 px-4 lg:mx-0 lg:px-0">
-            {loading
-                ? [1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)
-                : featuredProducts.map((product, i) => (
-                    <motion.div
-                    key={product._id}
-                    className="snap-center shrink-0 w-[75vw] sm:w-[40vw] lg:w-auto"
-                    initial={{ opacity: 0, y: 30 }}
+            {categoriesState.isActivelyLoading ? (
+              <div className="space-y-4">
+                <SlowLoadingNotice stage={categoriesState.stage} className="max-w-fit" />
+                <CategoryGridSkeleton />
+              </div>
+            ) : categoriesState.isFatalError ? (
+              <StoreErrorState
+                compact
+                onRetry={() => categoriesQuery.refetch()}
+                isRetrying={categoriesQuery.isFetching}
+              />
+            ) : categories.length === 0 ? (
+              <StoreEmptyState
+                title="No categories found."
+                description="Browse the full catalog to see available items."
+              />
+            ) : (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.25 }}
+                className="flex overflow-x-auto touch-scroll snap-x snap-mandatory flex-nowrap pb-6 gap-4 md:grid md:grid-cols-3 lg:grid-cols-6 md:gap-4 lg:gap-5 md:pb-0 scrollbar-hide -mx-4 px-4 md:mx-0 md:px-0"
+              >
+                {categories.map((cat, i) => (
+                  <motion.div
+                    key={cat.to}
+                    className="snap-center shrink-0 w-[75vw] sm:w-[40vw] md:w-auto"
+                    initial={{ opacity: 0, y: 20 }}
                     whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, margin: "-100px" }}
-                    transition={{ delay: i * 0.1, duration: 0.5 }}
+                    viewport={{ once: true, margin: "-50px" }}
+                    transition={{ delay: i * 0.05, duration: 0.35 }}
+                  >
+                    <Link
+                      to={cat.to}
+                      className="group relative h-48 sm:h-64 md:h-72 rounded-2xl sm:rounded-3xl overflow-hidden flex flex-col justify-end bg-slate-900 text-white shadow-soft hover:shadow-premium transition-all duration-500 block"
                     >
-                    <ProductCard product={product} />
-                    </motion.div>
+                      <img
+                        src={getImageUrl(cat.image)}
+                        alt={cat.label}
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          e.currentTarget.src = 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80';
+                        }}
+                        className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover:opacity-40 group-hover:scale-110 transition-all duration-700 ease-out"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/40 to-transparent" />
+
+                      <div className="relative z-10 p-4 sm:p-8 transform translate-y-0 sm:translate-y-4 group-hover:translate-y-0 transition-transform duration-500">
+                        <div className={`mb-2 sm:mb-4 w-8 h-8 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl ${cat.accent} flex items-center justify-center text-white shadow-lg`}>
+                          <div className="scale-75 sm:scale-100">{cat.icon}</div>
+                        </div>
+                        <h3 className="font-black text-sm sm:text-2xl leading-tight mb-1 sm:mb-2">{cat.label}</h3>
+                        <span className="text-[10px] sm:text-xs font-bold text-slate-300 uppercase tracking-widest flex items-center gap-1 sm:gap-2 sm:opacity-0 group-hover:opacity-100 transition-opacity duration-300 sm:delay-100">
+                          {cat.sub} <ArrowRight className="w-2 h-2 sm:w-3 sm:h-3" />
+                        </span>
+                      </div>
+                    </Link>
+                  </motion.div>
                 ))}
+              </motion.div>
+            )}
+          </section>
+
+          {/* ── Featured Products ── */}
+          <section className="bg-slate-100/50 dark:bg-slate-900/20 py-24 border-y border-slate-200/50 dark:border-slate-800/50">
+            <div className="max-w-7xl mx-auto px-4">
+              <div className="flex flex-col md:flex-row md:items-end justify-between mb-12 gap-4">
+                <div className="space-y-2">
+                  <span className="section-label bg-brand-600 text-white border-brand-500 dark:bg-brand-600">Featured</span>
+                  <h2 className="text-3xl md:text-5xl font-black text-slate-900 dark:text-white tracking-tight">Premium Selection</h2>
+                </div>
+                <Link to="/shop?featured=true" className="text-sm font-bold text-brand-600 dark:text-brand-400 hover:text-brand-500 transition-colors flex items-center gap-2 group uppercase tracking-widest">
+                  Explore All <ArrowRight className="w-4 h-4 group-hover:translate-x-2 transition-transform" />
+                </Link>
+              </div>
+
+              {featuredState.isActivelyLoading ? (
+                <div className="space-y-5" aria-busy="true">
+                  <SlowLoadingNotice stage={featuredState.stage} className="max-w-fit" />
+                  <div className="flex overflow-x-auto snap-x snap-mandatory flex-nowrap pb-6 gap-4 lg:grid lg:grid-cols-4 sm:gap-6 lg:gap-8 lg:pb-0 scrollbar-hide -mx-4 px-4 lg:mx-0 lg:px-0">
+                    {[1, 2, 3, 4].map((i) => (
+                      <ProductCardSkeleton key={i} horizontalScrollItem />
+                    ))}
+                  </div>
+                </div>
+              ) : featuredState.isFatalError ? (
+                <StoreErrorState
+                  compact
+                  onRetry={() => featuredQuery.refetch()}
+                  isRetrying={featuredQuery.isFetching}
+                />
+              ) : featuredProducts.length === 0 ? (
+                <StoreEmptyState title="No products found." />
+              ) : (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.25 }}
+                  className="flex overflow-x-auto snap-x snap-mandatory flex-nowrap pb-6 gap-4 lg:grid lg:grid-cols-4 sm:gap-6 lg:gap-8 lg:pb-0 scrollbar-hide -mx-4 px-4 lg:mx-0 lg:px-0"
+                >
+                  {featuredProducts.map((product, i) => (
+                    <motion.div
+                      key={product._id}
+                      className="snap-center shrink-0 w-[75vw] sm:w-[40vw] lg:w-auto"
+                      initial={{ opacity: 0, y: 20 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, margin: "-50px" }}
+                      transition={{ delay: i * 0.05, duration: 0.35 }}
+                    >
+                      <ProductCard product={product} />
+                    </motion.div>
+                  ))}
+                </motion.div>
+              )}
             </div>
-        </div>
-      </section>
+          </section>
+        </>
+      )}
 
       <DealOfTheDay />
 
@@ -729,12 +806,23 @@ export const Home: React.FC = () => {
                 <p className="text-slate-400 text-lg leading-relaxed font-light">With over half a decade of excellence, we deliver uncompromising quality, genuine manufacturer warranties, and professional installation that our clients trust.</p>
                 
                 <div className="pt-6">
-                     <a
-                        href="#"
-                        className="inline-flex items-center gap-3 bg-white text-slate-900 font-bold px-8 py-4 rounded-full transition-transform hover:scale-105"
-                      >
-                        <Play className="w-5 h-5 fill-slate-900" /> Watch Our Story
-                      </a>
+                  {cms?.businessInfo?.socialLinks?.youtube ? (
+                    <a
+                      href={cms.businessInfo.socialLinks.youtube}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-3 bg-white text-slate-900 font-bold px-8 py-4 rounded-full transition-transform hover:scale-105"
+                    >
+                      <Play className="w-5 h-5 fill-slate-900" /> Watch Our Story
+                    </a>
+                  ) : (
+                    <Link
+                      to="/about"
+                      className="inline-flex items-center gap-3 bg-white text-slate-900 font-bold px-8 py-4 rounded-full transition-transform hover:scale-105"
+                    >
+                      <Play className="w-5 h-5 fill-slate-900" /> Our Story
+                    </Link>
+                  )}
                 </div>
             </div>
 
@@ -767,52 +855,78 @@ export const Home: React.FC = () => {
 
       {/* ── Real-Time Interactive Promo Banner ── */}
       {cms?.promoBanner && cms.promoBanner.active !== false && (
-        <RealtimePromoBanner banner={cms.promoBanner} phone={cms?.businessInfo?.phone} />
+        <RealtimePromoBanner banner={cms.promoBanner} phone={cms?.businessInfo?.whatsapp || cms?.businessInfo?.phone} />
       )}
 
-      {/* ?? Best Sellers ?? */}
-      <section className="max-w-7xl mx-auto px-4 pb-12">
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-12 gap-4">
-          <div className="space-y-2">
-            <span className="section-label">Top Rated</span>
-            <h2 className="text-3xl md:text-5xl font-black text-slate-900 dark:text-white tracking-tight">Best Sellers</h2>
+      {/* ── Best Sellers ── */}
+      {!isGlobalBackendDown && (
+        <section className="max-w-7xl mx-auto px-4 pb-12">
+          <div className="flex flex-col md:flex-row md:items-end justify-between mb-12 gap-4">
+            <div className="space-y-2">
+              <span className="section-label">Top Rated</span>
+              <h2 className="text-3xl md:text-5xl font-black text-slate-900 dark:text-white tracking-tight">Best Sellers</h2>
+            </div>
+            <Link to="/shop?bestSeller=true" className="text-sm font-bold text-brand-600 dark:text-brand-400 hover:text-brand-500 transition-colors flex items-center gap-2 group uppercase tracking-widest">
+              View All <ArrowRight className="w-4 h-4 group-hover:translate-x-2 transition-transform" />
+            </Link>
           </div>
-          <Link to="/shop?bestSeller=true" className="text-sm font-bold text-brand-600 dark:text-brand-400 hover:text-brand-500 transition-colors flex items-center gap-2 group uppercase tracking-widest">
-            View All <ArrowRight className="w-4 h-4 group-hover:translate-x-2 transition-transform" />
-          </Link>
-        </div>
 
-        <div className="flex overflow-x-auto snap-x snap-mandatory flex-nowrap pb-6 gap-4 lg:grid lg:grid-cols-4 sm:gap-6 lg:gap-8 lg:pb-0 scrollbar-hide -mx-4 px-4 lg:mx-0 lg:px-0">
-          {loading
-            ? [1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)
-            : bestSellers.map((product, i) => (
+          {bestSellersState.isActivelyLoading ? (
+            <div className="space-y-5" aria-busy="true">
+              <SlowLoadingNotice stage={bestSellersState.stage} className="max-w-fit" />
+              <div className="flex overflow-x-auto snap-x snap-mandatory flex-nowrap pb-6 gap-4 lg:grid lg:grid-cols-4 sm:gap-6 lg:gap-8 lg:pb-0 scrollbar-hide -mx-4 px-4 lg:mx-0 lg:px-0">
+                {[1, 2, 3, 4].map((i) => (
+                  <ProductCardSkeleton key={i} horizontalScrollItem />
+                ))}
+              </div>
+            </div>
+          ) : bestSellersState.isFatalError ? (
+            <StoreErrorState
+              compact
+              onRetry={() => bestSellersQuery.refetch()}
+              isRetrying={bestSellersQuery.isFetching}
+            />
+          ) : bestSellers.length === 0 ? (
+            <StoreEmptyState title="No products found." />
+          ) : (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.25 }}
+              className="flex overflow-x-auto snap-x snap-mandatory flex-nowrap pb-6 gap-4 lg:grid lg:grid-cols-4 sm:gap-6 lg:gap-8 lg:pb-0 scrollbar-hide -mx-4 px-4 lg:mx-0 lg:px-0"
+            >
+              {bestSellers.map((product, i) => (
                 <motion.div
                   key={product._id}
                   className="snap-center shrink-0 w-[75vw] sm:w-[40vw] lg:w-auto"
-                  initial={{ opacity: 0, y: 30 }}
+                  initial={{ opacity: 0, y: 20 }}
                   whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, margin: "-100px" }}
-                  transition={{ delay: i * 0.1, duration: 0.5 }}
+                  viewport={{ once: true, margin: "-50px" }}
+                  transition={{ delay: i * 0.05, duration: 0.35 }}
                 >
                   <ProductCard product={product} />
                 </motion.div>
               ))}
-        </div>
-      </section>
+            </motion.div>
+          )}
+        </section>
+      )}
 
       {/* ── Brands Marquee ── */}
       <BrandsMarquee />
 
       {/* ── Floating WhatsApp Button (Desktop) ── */}
-      <a
-        href={`https://wa.me/${cms?.businessInfo?.phone?.replace(/\D/g, '') || '91 70103 32353'}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="hidden md:flex fixed bottom-6 right-6 z-[90] items-center justify-center w-14 h-14 bg-emerald-500 hover:bg-emerald-400 text-white rounded-full shadow-premium transition-transform hover:scale-110 active:scale-95 group"
-        title="Chat on WhatsApp"
-      >
-        <MessageCircle className="w-7 h-7 relative z-10 group-hover:scale-110 transition-transform" />
-      </a>
+      {whatsappDigits && (
+        <a
+          href={`https://wa.me/${whatsappDigits}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="hidden md:flex fixed bottom-6 right-6 z-[90] items-center justify-center w-14 h-14 bg-emerald-500 hover:bg-emerald-400 text-white rounded-full shadow-premium transition-transform hover:scale-110 active:scale-95 group"
+          title="Chat on WhatsApp"
+        >
+          <MessageCircle className="w-7 h-7 relative z-10 group-hover:scale-110 transition-transform" />
+        </a>
+      )}
     </div>
   );
 };

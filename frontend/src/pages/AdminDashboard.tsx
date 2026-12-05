@@ -7,6 +7,8 @@ import {
   Users, Sparkles, MapPin, Tag, Zap, CheckCircle2, Ticket, FolderTree,
 } from 'lucide-react';
 import axios from 'axios';
+import { useQueryClient } from '@tanstack/react-query';
+import { STORE_QUERY_KEYS } from '../hooks/useStoreQueries';
 import { InvoiceModal } from '../components/common/InvoiceModal';
 import { AdminTabsNav } from '../components/admin/AdminTabsNav';
 import { AdminTableScroll } from '../components/admin/AdminTableScroll';
@@ -102,6 +104,7 @@ const initialProductState = {
 
 export const AdminDashboard: React.FC = () => {
   const { toast, show } = useToast();
+  const qc = useQueryClient();
 
   // ── Core State ──
   const [stats, setStats] = useState<any>(null);
@@ -196,11 +199,21 @@ export const AdminDashboard: React.FC = () => {
       promoStartTime: formatTimestampToISTInput(Date.now()),
       promoEndTime: formatTimestampToISTInput(Date.now() + 24 * 60 * 60 * 1000),
       promoFeaturesText: 'Free Doorstep Site Inspection\nSame-Day Insured Dispatch Across India\n2-Year Official Brand Warranty\nCash On Delivery (COD) Available',
-      businessPhone: '+91 98765 43210',
-      businessEmail: 'support@quicksolutionsforu.in',
-      businessAddress: 'Plot 42, Tech Park, Main Ring Road, New Delhi 110001',
-      businessGstin: '07AAAAA0000A1Z5',
-      footerText: 'Quick Solutions For U is India authorized dealer of Hikvision, CP Plus & Copper RO Water Purifiers.',
+      businessName: 'Quick Solutions',
+      businessDomain: 'quicksolutionsforu.in',
+      businessPhone: '',
+      businessWhatsapp: '',
+      businessEmail: '',
+      businessAddress: '',
+      businessGstin: '',
+      businessHours: '',
+      mapEmbedUrl: '',
+      legalJurisdiction: '',
+      socialInstagram: '',
+      socialYoutube: '',
+      socialFacebook: '',
+      socialTwitter: '',
+      footerText: '',
       // Deal of the Day
       dealActive: true,
       dealBadge: 'Deal of the Day',
@@ -285,11 +298,21 @@ export const AdminDashboard: React.FC = () => {
           promoFeaturesText: promo.features && promo.features.length > 0
             ? promo.features.join('\n')
             : cmsForm.promoFeaturesText,
-          businessPhone: info.phone || cmsForm.businessPhone,
-          businessEmail: info.email || cmsForm.businessEmail,
-          businessAddress: info.address || cmsForm.businessAddress,
-          businessGstin: info.gstin || cmsForm.businessGstin,
-          footerText: info.footerText || cmsForm.footerText,
+          businessName: info.name || cmsForm.businessName,
+          businessDomain: info.domain || cmsForm.businessDomain,
+          businessPhone: info.phone || '',
+          businessWhatsapp: info.whatsapp || info.phone || '',
+          businessEmail: info.email || '',
+          businessAddress: info.address || '',
+          businessGstin: info.gstin || '',
+          businessHours: info.businessHours || '',
+          mapEmbedUrl: info.mapEmbedUrl || '',
+          legalJurisdiction: info.legalJurisdiction || '',
+          socialInstagram: info.socialLinks?.instagram || '',
+          socialYoutube: info.socialLinks?.youtube || '',
+          socialFacebook: info.socialLinks?.facebook || '',
+          socialTwitter: info.socialLinks?.twitter || '',
+          footerText: info.footerText || '',
           dealActive: deal.active !== false,
           dealBadge: deal.badge || 'Deal of the Day',
           dealTitle: deal.title || 'CP Plus 4MP Smart Wi-Fi PTZ Camera',
@@ -507,11 +530,18 @@ export const AdminDashboard: React.FC = () => {
     if (!window.confirm(`Update order status to "${newStatus}"?`)) return;
     setUpdatingOrderId(orderId);
     try {
-      await axios.put(`/api/admin/orders/${orderId}/status`, {
+      const payload: Record<string, any> = {
+        status: newStatus,
         orderStatus: newStatus,
-        trackingNumber: 'TRK-' + Date.now().toString().slice(-8),
-        courierPartner: 'BlueDart / Delhivery',
-      });
+      };
+      if (newStatus === 'Shipped' || newStatus === 'Out for Delivery') {
+        payload.trackingNumber = 'TRK-' + Date.now().toString().slice(-8);
+        payload.courierPartner = 'BlueDart / Delhivery';
+      }
+      if (newStatus === 'Cancelled') {
+        payload.cancellationReason = 'Cancelled by store administrator';
+      }
+      await axios.put(`/api/admin/orders/${orderId}/status`, payload);
       show(`Order status updated to ${newStatus}`);
       fetchDashboardData();
     } catch (err: any) {
@@ -589,7 +619,25 @@ export const AdminDashboard: React.FC = () => {
           endTime: promoEndISO,
           features: cmsForm.promoFeaturesText.split('\n').map((s: string) => s.trim()).filter(Boolean),
         },
-        businessInfo: { name: 'Quick Solutions For U', domain: 'quicksolutionsforu.in', phone: cmsForm.businessPhone, email: cmsForm.businessEmail, whatsapp: cmsForm.businessPhone, address: cmsForm.businessAddress, gstin: cmsForm.businessGstin, footerText: cmsForm.footerText },
+        businessInfo: {
+          name: cmsForm.businessName,
+          domain: cmsForm.businessDomain,
+          phone: cmsForm.businessPhone,
+          email: cmsForm.businessEmail,
+          whatsapp: cmsForm.businessWhatsapp || cmsForm.businessPhone,
+          address: cmsForm.businessAddress,
+          gstin: cmsForm.businessGstin,
+          footerText: cmsForm.footerText,
+          businessHours: cmsForm.businessHours,
+          mapEmbedUrl: cmsForm.mapEmbedUrl,
+          legalJurisdiction: cmsForm.legalJurisdiction,
+          socialLinks: {
+            instagram: cmsForm.socialInstagram,
+            youtube: cmsForm.socialYoutube,
+            facebook: cmsForm.socialFacebook,
+            twitter: cmsForm.socialTwitter,
+          },
+        },
         dealOfTheDay: {
           active: cmsForm.dealActive,
           badge: cmsForm.dealBadge,
@@ -608,6 +656,7 @@ export const AdminDashboard: React.FC = () => {
         },
         shippingConfig: shippingForm,
       });
+      await qc.invalidateQueries({ queryKey: STORE_QUERY_KEYS.cms });
       show('Website content and Deal of the Day updated successfully!');
     } catch (err: any) {
       show(err.response?.data?.message || 'Error updating website content', 'error');
@@ -624,6 +673,7 @@ export const AdminDashboard: React.FC = () => {
       await axios.put('/api/admin/cms', {
         shippingConfig: configToSave,
       });
+      await qc.invalidateQueries({ queryKey: STORE_QUERY_KEYS.cms });
       show('Shipping settings saved successfully!');
       fetchDashboardData();
     } catch (err: any) {
@@ -1227,7 +1277,7 @@ export const AdminDashboard: React.FC = () => {
                           <Loader2 className="w-4 h-4 animate-spin text-brand-500" />
                         ) : (
                           <select
-                            defaultValue={ord.orderStatus}
+                            value={ord.orderStatus}
                             onChange={e => handleUpdateOrderStatus(ord._id, e.target.value)}
                             className="bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500/30 cursor-pointer"
                           >
@@ -1237,6 +1287,17 @@ export const AdminDashboard: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1">
+                          {!['Cancelled', 'Delivered', 'Refunded'].includes(ord.orderStatus) && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateOrderStatus(ord._id, 'Cancelled')}
+                              disabled={updatingOrderId === ord._id}
+                              className="p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition disabled:opacity-50"
+                              title="Cancel Order"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             onClick={() => setSelectedOrder(ord)}
                             className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition"
@@ -2746,12 +2807,21 @@ export const AdminDashboard: React.FC = () => {
 
               {/* Business Info */}
               <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-                <h4 className="font-bold text-brand-600 dark:text-brand-400 text-sm">🏢 Business Information</h4>
+                <h4 className="font-bold text-brand-600 dark:text-brand-400 text-sm">🏢 Business Information & Social Links</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
-                    { label: 'Phone / WhatsApp', key: 'businessPhone' },
-                    { label: 'Email', key: 'businessEmail' },
+                    { label: 'Store / Business Name', key: 'businessName' },
+                    { label: 'Domain', key: 'businessDomain' },
+                    { label: 'Support Phone', key: 'businessPhone' },
+                    { label: 'WhatsApp Number', key: 'businessWhatsapp' },
+                    { label: 'Support Email', key: 'businessEmail' },
                     { label: 'GSTIN', key: 'businessGstin' },
+                    { label: 'Business Hours', key: 'businessHours' },
+                    { label: 'Legal Jurisdiction (City, State)', key: 'legalJurisdiction' },
+                    { label: 'Instagram URL', key: 'socialInstagram' },
+                    { label: 'YouTube URL', key: 'socialYoutube' },
+                    { label: 'Facebook URL', key: 'socialFacebook' },
+                    { label: 'X / Twitter URL', key: 'socialTwitter' },
                   ].map(({ label, key }) => (
                     <div key={key}>
                       <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">{label}</label>
@@ -2762,6 +2832,10 @@ export const AdminDashboard: React.FC = () => {
                 <div>
                   <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Address</label>
                   <input type="text" value={cmsForm.businessAddress} onChange={e => setCmsForm({ ...cmsForm, businessAddress: e.target.value })} className="w-full bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Google Maps Embed URL</label>
+                  <input type="text" value={cmsForm.mapEmbedUrl} onChange={e => setCmsForm({ ...cmsForm, mapEmbedUrl: e.target.value })} className="w-full bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Footer Description</label>

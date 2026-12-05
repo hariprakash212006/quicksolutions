@@ -289,17 +289,27 @@ let inMemoryCMS = {
     { icon: 'Truck', title: 'Fast Delivery', description: 'Insured dispatch across India within 24-48 hours' },
   ],
   faqs: [
-    { question: 'Do you offer installation services?', answer: 'Yes! Quick Solutions For U provides professional installation services across select pin codes. Select installation during checkout.', category: 'Services' },
+    { question: 'Do you offer installation services?', answer: 'Yes! Quick Solutions provides professional installation services across select pin codes. Select installation during checkout.', category: 'Services' },
     { question: 'What is the warranty period for CP Plus and Hikvision cameras?', answer: 'All CCTV cameras come with 1 to 2 Years official manufacturer warranty with physical repair & replacement support.', category: 'Warranty' },
   ],
   businessInfo: {
-    name: 'Quick Solutions For U',
+    name: 'Quick Solutions',
     domain: 'quicksolutionsforu.in',
-    phone: '+91 98765 43210',
+    phone: '+91 70103 32353',
     email: 'support@quicksolutionsforu.in',
-    whatsapp: '+91 98765 43210',
-    address: 'Main Commercial Hub, Ring Road, India',
-    gstin: '07AAAAA0000A1Z5',
+    whatsapp: '+91 70103 32353',
+    address: '310B, AA Builders Complex, Sivakasi Main Road, Malli, Srivilliputtur (TK), Virudhunagar (Dist) - 626141',
+    gstin: '',
+    footerText: 'Quick Solutions is India’s authorized dealer & distributor of Hikvision, CP Plus, Dahua CCTV cameras & Copper RO Water Purifiers.',
+    businessHours: 'Mon–Sat: 9:30 AM – 8:00 PM',
+    mapEmbedUrl: 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3935.1613487583536!2d77.68465577483896!3d9.494692190586417!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3b06dd1b3ebde03b%3A0xf45058f84b7b03f3!2sQUICK%20SOLUTIONS!5e0!3m2!1sen!2sin!4v1791686901663!5m2!1sen!2sin',
+    legalJurisdiction: 'Virudhunagar, Tamil Nadu, India',
+    socialLinks: {
+      instagram: '',
+      youtube: '',
+      facebook: '',
+      twitter: '',
+    },
   },
   shippingConfig: {
     allProductsFreeShipping: false,
@@ -332,6 +342,19 @@ export const getCMSConfig = async (req: Request, res: Response): Promise<void> =
     let cms = await CMSConfig.findOne();
     if (!cms) {
       cms = await CMSConfig.create(inMemoryCMS);
+    } else if (cms.businessInfo) {
+      let needsBrandSave = false;
+      if (/quick\s*solutions\s*for\s*u/i.test(cms.businessInfo.name || '')) {
+        cms.businessInfo.name = 'Quick Solutions';
+        needsBrandSave = true;
+      }
+      if (/quick\s*solutions\s*for\s*u/i.test(cms.businessInfo.footerText || '')) {
+        cms.businessInfo.footerText = cms.businessInfo.footerText!.replace(/Quick\s*Solutions\s*For\s*U/gi, 'Quick Solutions');
+        needsBrandSave = true;
+      }
+      if (needsBrandSave) {
+        await cms.save();
+      }
     }
     res.json({
       success: true,

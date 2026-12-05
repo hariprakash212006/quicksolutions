@@ -42,7 +42,7 @@ const sendMail = async (options: MailOptions): Promise<void> => {
   try {
     const transporter = getTransporter();
     const info = await transporter.sendMail({
-      from: `"Quick Solutions For U" <${process.env.SMTP_FROM || 'noreply@quicksolutionsforu.in'}>`,
+      from: `"Quick Solutions" <${process.env.SMTP_FROM || 'noreply@quicksolutionsforu.in'}>`,
       to: options.to,
       subject: options.subject,
       html: options.html,
@@ -58,14 +58,14 @@ const sendMail = async (options: MailOptions): Promise<void> => {
 const baseTemplate = (body: string) => `
   <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #f8f9fa; padding: 20px;">
     <div style="background: #0f172a; padding: 20px 30px; border-radius: 12px 12px 0 0; text-align: center;">
-      <h1 style="color: #fff; font-size: 22px; margin: 0;">⚡ QUICK SOLUTIONS FOR U</h1>
+      <h1 style="color: #fff; font-size: 22px; margin: 0;">⚡ QUICK SOLUTIONS</h1>
       <p style="color: #94a3b8; font-size: 12px; margin: 4px 0 0;">quicksolutionsforu.in</p>
     </div>
     <div style="background: #fff; padding: 30px; border-radius: 0 0 12px 12px; border: 1px solid #e2e8f0;">
       ${body}
     </div>
     <p style="text-align: center; font-size: 11px; color: #94a3b8; margin-top: 16px;">
-      © ${new Date().getFullYear()} Quick Solutions For U. All rights reserved.
+      © ${new Date().getFullYear()} Quick Solutions. All rights reserved.
     </p>
   </div>
 `;
@@ -73,7 +73,7 @@ const baseTemplate = (body: string) => `
 export const sendOrderConfirmation = (email: string, name: string, orderNumber: string, total: number) =>
   sendMail({
     to: email,
-    subject: `Order Confirmed: #${orderNumber} | Quick Solutions For U`,
+    subject: `Order Confirmed: #${orderNumber} | Quick Solutions`,
     html: baseTemplate(`
       <h2 style="color: #1e293b;">Hi ${name}, your order is confirmed! 🎉</h2>
       <p style="color: #475569;">Thank you for shopping with us. Your order has been received and is being processed.</p>
@@ -106,7 +106,7 @@ export const sendOrderDelivered = (email: string, name: string, orderNumber: str
     subject: `Delivered! Order #${orderNumber}`,
     html: baseTemplate(`
       <h2 style="color: #1e293b;">Your order has been delivered! ✅</h2>
-      <p style="color: #475569;">Hi ${name}, we hope you love your purchase from Quick Solutions For U.</p>
+      <p style="color: #475569;">Hi ${name}, we hope you love your purchase from Quick Solutions.</p>
       <p style="color: #475569;">If you faced any issue, please contact us within the return window.</p>
       <a href="${process.env.FRONTEND_URL}/account/orders/${orderNumber}/review" style="display: inline-block; background: #f59e0b; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin-top: 16px;">Write a Review</a>
     `),
@@ -142,7 +142,7 @@ export const sendRefundProcessed = (email: string, name: string, orderNumber: st
 export const sendPasswordReset = (email: string, name: string, resetUrl: string) =>
   sendMail({
     to: email,
-    subject: 'Password Reset Request | Quick Solutions For U',
+    subject: 'Password Reset Request | Quick Solutions',
     html: baseTemplate(`
       <h2 style="color: #1e293b;">Reset Your Password</h2>
       <p style="color: #475569;">Hi ${name}, we received a request to reset your password.</p>

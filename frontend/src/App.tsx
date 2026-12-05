@@ -1,6 +1,10 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { GoogleOAuthProvider } from '@react-oauth/google';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { MotionConfig } from 'framer-motion';
+import { queryClient } from './lib/queryClient';
+import { useDealQueryInvalidation } from './hooks/useStoreQueries';
+import { BrandBootOverlay } from './components/common/StoreLoadingExperience';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import { WishlistProvider } from './context/WishlistContext';
@@ -33,18 +37,24 @@ import { ProtectedRoute } from './components/common/ProtectedRoute';
 
 import { ScrollToTop } from './components/ScrollToTop';
 
-const queryClient = new QueryClient();
+const DealSyncBridge: React.FC = () => {
+  useDealQueryInvalidation();
+  return null;
+};
 
 export function App() {
   return (
     <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID || '1013400030560-63k32pve6lsh27g68j0r1d5k9n0a4dcb.apps.googleusercontent.com'}>
       <QueryClientProvider client={queryClient}>
+      <MotionConfig reducedMotion="user">
       <HelmetProvider>
     <ThemeProvider>
         <AuthProvider>
           <WishlistProvider>
             <CartProvider>
               <Router>
+              <DealSyncBridge />
+              <BrandBootOverlay />
               <ScrollToTop />
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slateCustom-950 text-slate-900 dark:text-slate-100 transition-colors overflow-x-hidden w-full">
                 <Header />
@@ -101,6 +111,7 @@ export function App() {
         </AuthProvider>
       </ThemeProvider>
     </HelmetProvider>
+    </MotionConfig>
     </QueryClientProvider>
     </GoogleOAuthProvider>
   );

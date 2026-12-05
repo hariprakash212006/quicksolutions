@@ -124,8 +124,11 @@ export interface Order {
     | 'Shipped'
     | 'Out for Delivery'
     | 'Delivered'
+    | 'Cancellation Requested'
     | 'Cancelled'
-    | 'Refunded';
+    | 'Refund Pending'
+    | 'Refunded'
+    | 'Flagged for Review';
   trackingNumber?: string;
   courierPartner?: string;
   createdAt: string;
@@ -207,6 +210,15 @@ export interface CMSConfig {
     address: string;
     gstin?: string;
     footerText?: string;
+    businessHours?: string;
+    mapEmbedUrl?: string;
+    legalJurisdiction?: string;
+    socialLinks?: {
+      instagram?: string;
+      youtube?: string;
+      facebook?: string;
+      twitter?: string;
+    };
   };
   shippingConfig?: ShippingConfig;
 }

@@ -129,7 +129,7 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 app.get('/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
-    service: 'Quick Solutions For U Backend API',
+    service: 'Quick Solutions Backend API',
     version: '2.0.0',
     timestamp: new Date().toISOString(),
   });
@@ -153,7 +153,7 @@ const startServer = async () => {
   await syncCategoryHierarchy();
 
   app.listen(PORT, () => {
-    console.log(`\n🚀 Quick Solutions For U API v2.0`);
+    console.log(`\n🚀 Quick Solutions API v2.0`);
     console.log(`   URL:  http://localhost:${PORT}`);
     console.log(`   Mode: ${process.env.NODE_ENV || 'development'}\n`);
   });

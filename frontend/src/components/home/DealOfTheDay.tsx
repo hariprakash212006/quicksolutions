@@ -1,15 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Timer, ArrowRight, Sparkles } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
 import { getImageUrl } from '../../utils/imageUrl';
+import { useCMSQuery } from '../../hooks/useStoreQueries';
 import {
   calculateCountdown,
   evaluateDealWindow,
   getAuthoritativeNowMs,
   notifyDealsUpdated,
-  syncServerTime,
   type CountdownBreakdown,
 } from '../../utils/dealUtils';
 
@@ -31,8 +30,9 @@ interface DealData {
 }
 
 export const DealOfTheDay: React.FC = () => {
-  const [deal, setDeal] = useState<DealData | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const { data: cms, isPending } = useCMSQuery();
+  const deal = (cms?.dealOfTheDay as DealData | undefined) ?? null;
+  const loaded = !isPending;
   const [timeLeft, setTimeLeft] = useState<CountdownBreakdown>({
     totalMs: 0,
     days: 0,
@@ -42,43 +42,6 @@ export const DealOfTheDay: React.FC = () => {
     expired: true,
   });
   const [isDealLive, setIsDealLive] = useState(false);
-
-  const fetchDeal = useCallback(async () => {
-    try {
-      const res = await axios.get('/api/cms', {
-        params: { _t: Date.now() },
-        headers: { 'Cache-Control': 'no-cache' },
-      });
-      if (res.data?.serverTime) {
-        syncServerTime(res.data.serverTime);
-      }
-      if (res.data?.success && res.data.cms?.dealOfTheDay) {
-        setDeal(res.data.cms.dealOfTheDay);
-      } else {
-        setDeal(null);
-      }
-    } catch (err) {
-      console.error('CMS Deal load error:', err);
-    } finally {
-      setLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchDeal();
-    const handleResume = () => {
-      if (document.visibilityState === 'visible') {
-        fetchDeal();
-      }
-    };
-    const handleFocus = () => fetchDeal();
-    document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('focus', handleFocus);
-    return () => {
-      document.removeEventListener('visibilitychange', handleResume);
-      window.removeEventListener('focus', handleFocus);
-    };
-  }, [fetchDeal]);
 
   useEffect(() => {
     if (!deal) {

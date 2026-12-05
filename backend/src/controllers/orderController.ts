@@ -289,12 +289,37 @@ export const requestCancellation = asyncHandler(async (req: AuthRequest, res: Re
 
 // ── Admin: Update Order Status ────────────────────────────────────────────────
 
+const VALID_ORDER_STATUSES: OrderStatus[] = [
+  'Pending',
+  'Payment Pending',
+  'Confirmed',
+  'Processing',
+  'Packed',
+  'Shipped',
+  'Out for Delivery',
+  'Delivered',
+  'Cancellation Requested',
+  'Cancelled',
+  'Refund Pending',
+  'Refunded',
+  'Flagged for Review',
+];
+
 export const updateOrderStatus = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const { status, note, trackingNumber, trackingUrl, courierPartner, refundId } = req.body;
+  const rawStatus = req.body.status || req.body.orderStatus;
+  const { note, trackingNumber, trackingUrl, courierPartner, refundId, cancellationReason } = req.body;
+
+  if (!rawStatus || !VALID_ORDER_STATUSES.includes(rawStatus)) {
+    throw new AppError(`Invalid order status: "${rawStatus}"`, 400);
+  }
+  const status = rawStatus as OrderStatus;
+
   const order = await Order.findById(req.params.id).populate('user', 'name email phone');
   if (!order) throw new AppError('Order not found.', 404);
 
   const prevStatus = order.orderStatus;
+  const wasPaidOrCOD = order.paymentMethod === 'COD' || order.paymentInfo?.status === 'Paid';
+
   order.orderStatus = status;
   order.statusHistory.push({
     status,
@@ -308,9 +333,47 @@ export const updateOrderStatus = asyncHandler(async (req: AuthRequest, res: Resp
   if (courierPartner) order.courierPartner = courierPartner;
   if (refundId) order.refundId = refundId;
   if (status === 'Delivered') order.deliveredAt = new Date();
-  if (status === 'Cancelled') order.cancelledAt = new Date();
+  if (status === 'Cancelled') {
+    order.cancelledAt = new Date();
+    if (cancellationReason) order.cancellationReason = cancellationReason;
+    if (order.paymentInfo?.status === 'Pending') {
+      order.paymentInfo.status = 'Failed';
+    }
+  }
 
   await order.save();
+
+  // ── Stock & Coupon Side-Effects (Guaranteed independent of email delivery) ──
+  if (status === 'Cancelled' && prevStatus !== 'Cancelled' && prevStatus !== 'Refunded') {
+    const stockReservedStatuses: OrderStatus[] = [
+      'Pending',
+      'Payment Pending',
+      'Confirmed',
+      'Processing',
+      'Packed',
+      'Flagged for Review',
+      'Cancellation Requested',
+    ];
+    if (stockReservedStatuses.includes(prevStatus)) {
+      for (const item of order.orderItems) {
+        await Product.findByIdAndUpdate(item.product, {
+          $inc: { stock: item.quantity },
+        });
+      }
+    }
+
+    // Only roll back coupon usage if the coupon had actually been consumed
+    if (order.couponCode && wasPaidOrCOD) {
+      const userId = (order.user as any)?._id || order.user;
+      await Coupon.findOneAndUpdate(
+        { code: order.couponCode, usedCount: { $gt: 0 } },
+        {
+          $inc: { usedCount: -1 },
+          $pull: { usedBy: { userId } },
+        }
+      );
+    }
+  }
 
   const user = order.user as any;
 
@@ -335,27 +398,6 @@ export const updateOrderStatus = asyncHandler(async (req: AuthRequest, res: Resp
           order.orderNumber,
           order.cancellationReason || 'Cancelled by store'
         );
-
-        // ── Restore stock on cancellation ──────────────────────────────────
-        if (['Confirmed', 'Processing', 'Cancellation Requested'].includes(prevStatus)) {
-          for (const item of order.orderItems) {
-            await Product.findByIdAndUpdate(item.product, {
-              $inc: { stock: item.quantity },
-            });
-          }
-        }
-
-        // ── Roll back coupon usage on cancellation ─────────────────────────
-        if (order.couponCode) {
-          const userId = (order.user as any)._id;
-          await Coupon.findOneAndUpdate(
-            { code: order.couponCode },
-            {
-              $inc: { usedCount: -1 },
-              $pull: { usedBy: { userId } },
-            }
-          );
-        }
       } else if (status === 'Refunded' && refundId) {
         await sendRefundProcessed(
           user.email,
@@ -430,7 +472,8 @@ export const downloadInvoice = asyncHandler(async (req: AuthRequest, res: Respon
     throw new AppError('Invoice is not available for cancelled orders.', 400);
   }
 
-  const pdfBuffer = await generateInvoicePDF(order);
+  const cmsConfig = await CMSConfig.findOne().select('businessInfo').lean();
+  const pdfBuffer = await generateInvoicePDF(order, cmsConfig?.businessInfo);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename=Invoice-${order.orderNumber}.pdf`);
   res.send(pdfBuffer);

@@ -9,16 +9,22 @@ import { Helmet } from 'react-helmet-async';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { ProductCard } from '../components/product/ProductCard';
-
-import axios from 'axios';
-import type { Product } from '../types';
+import { isNotFoundError } from '../config/api';
+import {
+  useCMSQuery,
+  useProductDetailQuery,
+  useProgressiveLoadingState,
+} from '../hooks/useStoreQueries';
+import {
+  ProductDetailSkeleton,
+  StoreEmptyState,
+  StoreErrorState,
+} from '../components/common/StoreLoadingExperience';
 import { getImageUrl } from '../utils/imageUrl';
 import {
-  DEALS_UPDATED_EVENT,
   evaluateDealWindow,
   getAuthoritativeNowMs,
   notifyDealsUpdated,
-  syncServerTime,
 } from '../utils/dealUtils';
 
 export const ProductDetail: React.FC = () => {
@@ -26,53 +32,45 @@ export const ProductDetail: React.FC = () => {
   const { addToCart } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
 
-  const [product, setProduct] = useState<Product | null>(null);
-  const [related, setRelated] = useState<Product[]>([]);
-  const [categoryBreadcrumbs, setCategoryBreadcrumbs] = useState<Array<{ _id: string; name: string; slug: string }>>([]);
+  const { data: cms } = useCMSQuery();
+  const detailQuery = useProductDetailQuery(slug);
+  const product = detailQuery.data?.product ?? null;
+  const related = detailQuery.data?.relatedProducts ?? [];
+  const categoryBreadcrumbs = detailQuery.data?.categoryBreadcrumbs ?? [];
+
+  const detailState = useProgressiveLoadingState({
+    isPending: detailQuery.isPending,
+    isFetching: detailQuery.isFetching,
+    isError: detailQuery.isError,
+    hasData: Boolean(product),
+    failureCount: detailQuery.failureCount,
+  });
+
   const [activeImage, setActiveImage] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
-  const [loading, setLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'specs' | 'desc' | 'warranty'>('specs');
   const [added, setAdded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const fetchProduct = React.useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const res = await axios.get(`/api/products/${slug}`, { params: { _t: Date.now() } });
-      if (res.data?.serverTime) syncServerTime(res.data.serverTime);
-      if (res.data.success) {
-        setProduct(res.data.product);
-        setRelated(res.data.relatedProducts || []);
-        setCategoryBreadcrumbs(res.data.categoryBreadcrumbs || []);
-        if (!silent) setActiveImage(res.data.product.images[0]);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      if (!silent) setLoading(false);
-    }
+  useEffect(() => {
+    setActiveImage('');
+    setQuantity(1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [slug]);
 
-  useEffect(() => {
-    fetchProduct(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [fetchProduct]);
+  const storeName = cms?.businessInfo?.name?.trim() || 'Quick Solutions';
 
   useEffect(() => {
-    const handleRefresh = () => fetchProduct(true);
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') fetchProduct(true);
-    };
-    window.addEventListener(DEALS_UPDATED_EVENT, handleRefresh);
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleRefresh);
-    return () => {
-      window.removeEventListener(DEALS_UPDATED_EVENT, handleRefresh);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleRefresh);
-    };
-  }, [fetchProduct]);
+    if (product?.name) {
+      document.title = `${product.name} | ${storeName}`;
+    }
+  }, [product?.name, storeName]);
+
+  useEffect(() => {
+    if (product?.images?.length && (!activeImage || !product.images.includes(activeImage))) {
+      setActiveImage(product.images[0]);
+    }
+  }, [product, activeImage]);
 
   useEffect(() => {
     if (!product?.dealInfo?.active || !product.dealInfo.endTime) return;
@@ -81,11 +79,11 @@ export const ProductDetail: React.FC = () => {
       if (!evalRes.isActive) {
         clearInterval(timer);
         notifyDealsUpdated();
-        fetchProduct(true);
+        detailQuery.refetch();
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [product?.dealInfo, fetchProduct]);
+  }, [product?.dealInfo, detailQuery]);
 
   const handleAddToCart = () => {
     if (!product) return;
@@ -102,22 +100,45 @@ export const ProductDetail: React.FC = () => {
     } catch { /* silent */ }
   };
 
-  if (loading || !product) {
-    return (
-      <div className="max-w-7xl mx-auto px-4 py-16">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 animate-pulse">
-          <div className="aspect-square skeleton rounded-2xl" />
-          <div className="space-y-4">
-            <div className="skeleton h-4 rounded-full w-1/4" />
-            <div className="skeleton h-8 rounded-xl w-full" />
-            <div className="skeleton h-8 rounded-xl w-4/5" />
-            <div className="skeleton h-24 rounded-2xl w-full mt-4" />
-            <div className="skeleton h-12 rounded-xl w-full mt-6" />
-          </div>
+  if (detailState.isActivelyLoading) {
+    return <ProductDetailSkeleton stage={detailState.stage} />;
+  }
+
+  if (detailState.isFatalError) {
+    if (isNotFoundError(detailQuery.error)) {
+      return (
+        <div className="max-w-3xl mx-auto px-4 py-16">
+          <StoreEmptyState
+            title="Product not found."
+            description="This product may have been removed or is currently unavailable."
+            actionLabel="Browse Catalog"
+            onAction={() => { window.location.assign('/shop'); }}
+          />
         </div>
+      );
+    }
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-16">
+        <StoreErrorState
+          onRetry={() => detailQuery.refetch()}
+          isRetrying={detailQuery.isFetching}
+        />
       </div>
     );
   }
+
+  if (!product) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-16">
+        <StoreEmptyState
+          title="Product not found."
+          description="This product may have been removed or is currently unavailable."
+        />
+      </div>
+    );
+  }
+
+  const whatsappDigits = (cms?.businessInfo?.whatsapp || cms?.businessInfo?.phone || '').replace(/\D/g, '');
 
   const savings = product.mrp - product.sellingPrice;
   const lowStock = product.stock > 0 && product.stock <= 5;
@@ -125,7 +146,7 @@ export const ProductDetail: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 sm:py-8 space-y-8 sm:space-y-10 pb-36 md:pb-8">
       <Helmet>
-        <title>{product.name} | Quick Solutions For U</title>
+        <title>{product.name} | {storeName}</title>
         <meta name="description" content={product.description.substring(0, 160)} />
         <meta property="og:title" content={product.name} />
         <meta property="og:description" content={product.description.substring(0, 160)} />
@@ -341,15 +362,17 @@ export const ProductDetail: React.FC = () => {
           </div>
 
           {/* WhatsApp Order */}
-          <a
-            href={`https://wa.me/9170103 32353?text=Hi! I want to order: ${product.name} (₹${product.sellingPrice.toLocaleString('en-IN')})`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center justify-center gap-2 w-full border-2 border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold py-3 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition"
-          >
-            <MessageCircle className="w-5 h-5" />
-            Order via WhatsApp
-          </a>
+          {whatsappDigits && (
+            <a
+              href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(`Hi! I want to order: ${product.name} (₹${product.sellingPrice.toLocaleString('en-IN')})`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-2 w-full border-2 border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold py-3 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition"
+            >
+              <MessageCircle className="w-5 h-5" />
+              Order via WhatsApp
+            </a>
+          )}
 
           {/* Value Badges */}
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">

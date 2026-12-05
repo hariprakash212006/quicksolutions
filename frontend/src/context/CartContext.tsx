@@ -2,6 +2,8 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import axios from 'axios';
 import type { CartItem, Product, ShippingConfig } from '../types';
 import { DEALS_UPDATED_EVENT, syncServerTime } from '../utils/dealUtils';
+import { useCMSQuery } from '../hooks/useStoreQueries';
+import { isTransientApiError } from '../config/api';
 
 interface CartContextType {
   cart: CartItem[];
@@ -23,92 +25,136 @@ interface CartContextType {
   shippingConfig: ShippingConfig;
   refreshShippingConfig: () => Promise<void>;
   syncCartWithServer: () => Promise<void>;
+  cartSyncNotice: string | null;
+  clearCartSyncNotice: () => void;
+}
+
+const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
+  allProductsFreeShipping: false,
+  freeShippingThreshold: 2000,
+  defaultShippingFee: 99,
+  enabled: true,
+};
+
+function readInitialCart(): CartItem[] {
+  try {
+    const saved = localStorage.getItem('qs_cart');
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CartItem =>
+        Boolean(item && item.product && typeof item.product._id === 'string' && Number(item.quantity) > 0)
+    );
+  } catch {
+    return [];
+  }
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [cart, setCart] = useState<CartItem[]>(() => {
-    const saved = localStorage.getItem('qs_cart');
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [cart, setCart] = useState<CartItem[]>(readInitialCart);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
   const [couponDiscount, setCouponDiscount] = useState<number>(0);
-  const [shippingConfig, setShippingConfig] = useState<ShippingConfig>({
-    allProductsFreeShipping: false,
-    freeShippingThreshold: 2000,
-    defaultShippingFee: 99,
-    enabled: true,
-  });
+  const [shippingConfigOverride, setShippingConfigOverride] = useState<ShippingConfig | null>(null);
+  const [cartSyncNotice, setCartSyncNotice] = useState<string | null>(null);
+
+  const cmsQuery = useCMSQuery();
+  const shippingConfig =
+    shippingConfigOverride ?? cmsQuery.data?.shippingConfig ?? DEFAULT_SHIPPING_CONFIG;
 
   const cartRef = useRef<CartItem[]>(cart);
   useEffect(() => {
     cartRef.current = cart;
   }, [cart]);
 
+  const clearCartSyncNotice = useCallback(() => setCartSyncNotice(null), []);
+
   const refreshShippingConfig = useCallback(async () => {
     try {
-      const res = await axios.get('/api/cms', { params: { _t: Date.now() } });
-      if (res.data?.serverTime) syncServerTime(res.data.serverTime);
-      if (res.data?.success && res.data?.cms?.shippingConfig) {
-        setShippingConfig(res.data.cms.shippingConfig);
+      const res = await cmsQuery.refetch();
+      if (res.data?.shippingConfig) {
+        setShippingConfigOverride(res.data.shippingConfig);
       }
     } catch {
-      // Fallback to default config
+      // Fallback to cached/default config
     }
-  }, []);
+  }, [cmsQuery]);
 
   const syncCartWithServer = useCallback(async () => {
     const currentCart = cartRef.current;
     if (currentCart.length === 0) return;
-    try {
-      const productIds = currentCart.map((i) => i.product._id).filter(Boolean);
-      if (productIds.length === 0) return;
-      const res = await axios.post('/api/products/validate-cart', { productIds });
-      if (res.data?.serverTime) syncServerTime(res.data.serverTime);
-      if (res.data?.shippingConfig) setShippingConfig(res.data.shippingConfig);
-      if (!res.data?.success || !Array.isArray(res.data.products)) return;
 
-      const freshMap = new Map<string, Product>(
-        res.data.products.map((p: Product) => [String(p._id), p])
-      );
+    const productIds = currentCart.map((i) => i.product._id).filter(Boolean);
+    if (productIds.length === 0) return;
 
-      setCart((prev) => {
-        let changed = false;
-        const next: CartItem[] = [];
-        for (const item of prev) {
-          const fresh = freshMap.get(String(item.product._id));
-          if (!fresh || fresh.stock <= 0) {
-            changed = true;
-            continue;
+    const maxAttempts = 2;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const res = await axios.post('/api/products/validate-cart', { productIds });
+        if (res.data?.serverTime) syncServerTime(res.data.serverTime);
+        if (res.data?.shippingConfig) setShippingConfigOverride(res.data.shippingConfig);
+        if (!res.data?.success || !Array.isArray(res.data.products)) return;
+
+        const freshMap = new Map<string, Product>(
+          res.data.products.map((p: Product) => [String(p._id), p])
+        );
+
+        let removedCount = 0;
+        let updatedCount = 0;
+
+        setCart((prev) => {
+          let changed = false;
+          const next: CartItem[] = [];
+          for (const item of prev) {
+            const fresh = freshMap.get(String(item.product._id));
+            if (!fresh || fresh.stock <= 0) {
+              changed = true;
+              removedCount++;
+              continue;
+            }
+            const nextQty = Math.min(fresh.stock, item.quantity);
+            if (
+              nextQty !== item.quantity ||
+              fresh.sellingPrice !== item.product.sellingPrice ||
+              fresh.mrp !== item.product.mrp ||
+              fresh.discount !== item.product.discount ||
+              fresh.stock !== item.product.stock ||
+              fresh.isCODEnabled !== item.product.isCODEnabled ||
+              fresh.deliveryCharge !== item.product.deliveryCharge ||
+              Boolean(fresh.dealInfo?.active) !== Boolean(item.product.dealInfo?.active)
+            ) {
+              changed = true;
+              updatedCount++;
+            }
+            next.push({ product: fresh, quantity: nextQty });
           }
-          const nextQty = Math.min(fresh.stock, item.quantity);
-          if (
-            nextQty !== item.quantity ||
-            fresh.sellingPrice !== item.product.sellingPrice ||
-            fresh.mrp !== item.product.mrp ||
-            fresh.discount !== item.product.discount ||
-            fresh.stock !== item.product.stock ||
-            fresh.isCODEnabled !== item.product.isCODEnabled ||
-            fresh.deliveryCharge !== item.product.deliveryCharge ||
-            Boolean(fresh.dealInfo?.active) !== Boolean(item.product.dealInfo?.active)
-          ) {
-            changed = true;
-          }
-          next.push({ product: fresh, quantity: nextQty });
+          return changed ? next : prev;
+        });
+
+        if (removedCount > 0) {
+          setCartSyncNotice(
+            `${removedCount} unavailable or out-of-stock item${removedCount > 1 ? 's were' : ' was'} removed from your cart.`
+          );
+        } else if (updatedCount > 0) {
+          setCartSyncNotice('Your cart prices and stock were updated to match the latest store catalog.');
         }
-        return changed ? next : prev;
-      });
-    } catch {
-      // Silent fallback if offline; backend still validates at checkout
+        return;
+      } catch (err) {
+        if (!isTransientApiError(err) || attempt === maxAttempts - 1) {
+          // Silent fallback if offline; backend still validates atomically at checkout
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
     }
   }, []);
 
   useEffect(() => {
-    refreshShippingConfig();
     syncCartWithServer();
-  }, [refreshShippingConfig, syncCartWithServer]);
+  }, [syncCartWithServer]);
 
   useEffect(() => {
     if (isCartOpen) {
@@ -227,6 +273,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         shippingConfig,
         refreshShippingConfig,
         syncCartWithServer,
+        cartSyncNotice,
+        clearCartSyncNotice,
       }}
     >
       {children}

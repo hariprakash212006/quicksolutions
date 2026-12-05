@@ -1,7 +1,14 @@
 import React from 'react';
 import { Shield, Lock, FileText, Globe } from 'lucide-react';
+import { useCMSQuery } from '../hooks/useStoreQueries';
 
 export const PrivacyPolicy: React.FC = () => {
+  const { data: cms } = useCMSQuery();
+  const businessName = cms?.businessInfo?.name?.trim() || 'Quick Solutions';
+  const supportEmail = cms?.businessInfo?.email?.trim();
+  const supportPhone = cms?.businessInfo?.phone?.trim();
+  const businessAddress = cms?.businessInfo?.address?.trim();
+
   return (
     <div className="max-w-4xl mx-auto px-3.5 sm:px-4 pt-6 sm:pt-12 pb-24 sm:pb-12 space-y-6 sm:space-y-8">
       <div className="text-center space-y-3 sm:space-y-4">
@@ -22,7 +29,7 @@ export const PrivacyPolicy: React.FC = () => {
               <Shield className="w-5 h-5 text-brand-600" /> 1. Overview and Legal Framework
             </h2>
             <p>
-              We at Quick Solutions prioritize the protection of your personal information. This Privacy Policy outlines our data processing practices aligned with the <strong>Digital Personal Data Protection Act, 2023 (DPDP Act)</strong> and the <strong>Information Technology (Reasonable Security Practices and Procedures and Sensitive Personal Data or Information) Rules, 2011</strong>. 
+              We at {businessName} prioritize the protection of your personal information. This Privacy Policy outlines our data processing practices aligned with the <strong>Digital Personal Data Protection Act, 2023 (DPDP Act)</strong> and the <strong>Information Technology (Reasonable Security Practices and Procedures and Sensitive Personal Data or Information) Rules, 2011</strong>. 
               <br />
               <a href="https://www.meity.gov.in/data-protection-framework" target="_blank" rel="noopener noreferrer" className="text-brand-600 hover:underline text-sm">Read more about DPDP Act, 2023</a>
             </p>
@@ -54,7 +61,11 @@ export const PrivacyPolicy: React.FC = () => {
               <Globe className="w-5 h-5 text-brand-600" /> 4. User Rights
             </h2>
             <p>
-              Under the DPDP Act, you have the right to access, correct, or request the deletion of your personal data. You may withdraw consent at any time by contacting our Grievance Officer.
+              Under the DPDP Act, you have the right to access, correct, or request the deletion of your personal data. You may withdraw consent at any time by contacting our Grievance Officer
+              {supportEmail || supportPhone || businessAddress
+                ? ` at ${[supportEmail, supportPhone, businessAddress].filter(Boolean).join(' • ')}`
+                : ''}
+              .
             </p>
           </section>
         </div>

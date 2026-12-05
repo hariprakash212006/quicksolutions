@@ -1,7 +1,15 @@
 import React from 'react';
 import { FileCheck, BookOpen, Truck, Scale } from 'lucide-react';
+import { useCMSQuery } from '../hooks/useStoreQueries';
 
 export const TermsConditions: React.FC = () => {
+  const { data: cms } = useCMSQuery();
+  const businessName = cms?.businessInfo?.name?.trim() || 'Quick Solutions';
+  const jurisdiction =
+    cms?.businessInfo?.legalJurisdiction?.trim() ||
+    cms?.businessInfo?.address?.trim() ||
+    'India';
+
   return (
     <div className="max-w-4xl mx-auto px-3.5 sm:px-4 pt-6 sm:pt-12 pb-24 sm:pb-12 space-y-6 sm:space-y-8">
       <div className="text-center space-y-3 sm:space-y-4">
@@ -22,7 +30,7 @@ export const TermsConditions: React.FC = () => {
               <BookOpen className="w-5 h-5 text-brand-600" /> 1. Compliance and Framework
             </h2>
             <p>
-              By accessing and using this website, you accept and agree to be bound by the terms and provision of this agreement. Our e-commerce operations strictly comply with the <strong>Consumer Protection (E-Commerce) Rules, 2020</strong> issued by the Government of India.
+              By accessing and using this {businessName} website, you accept and agree to be bound by the terms and provision of this agreement. Our e-commerce operations strictly comply with the <strong>Consumer Protection (E-Commerce) Rules, 2020</strong> issued by the Government of India.
               <br />
               <a href="https://consumeraffairs.nic.in/sites/default/files/E%20commerce%20rules.pdf" target="_blank" rel="noopener noreferrer" className="text-brand-600 hover:underline text-sm">Read the Consumer Protection (E-Commerce) Rules, 2020</a>
             </p>
@@ -51,7 +59,7 @@ export const TermsConditions: React.FC = () => {
               <Scale className="w-5 h-5 text-brand-600" /> 4. Governing Law and Jurisdiction
             </h2>
             <p>
-              These Terms and Conditions shall be governed by and construed in accordance with the laws of India. Any disputes relating to these terms and conditions shall be subject to the exclusive jurisdiction of the courts of New Delhi, India.
+              These Terms and Conditions shall be governed by and construed in accordance with the laws of India. Any disputes relating to these terms and conditions shall be subject to the exclusive jurisdiction of the courts having jurisdiction over {jurisdiction}.
             </p>
           </section>
         </div>

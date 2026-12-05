@@ -1,20 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { CheckCircle2, Download, Truck } from 'lucide-react';
 import axios from 'axios';
 import type { Order } from '../types';
+import { StoreErrorState } from '../components/common/StoreLoadingExperience';
+import { useCMSQuery } from '../hooks/useStoreQueries';
 
 export const OrderSuccess: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const { data: cms } = useCMSQuery();
+  const businessName = cms?.businessInfo?.name?.trim() || 'Quick Solutions';
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  const loadOrder = useCallback(async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      const res = await axios.get(`/api/orders/${id}`);
+      if (res.data.success) setOrder(res.data.order);
+      else setError(true);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
 
   useEffect(() => {
-    axios.get(`/api/orders/${id}`).then((res) => {
-      if (res.data.success) setOrder(res.data.order);
-      setLoading(false);
-    });
-  }, [id]);
+    loadOrder();
+  }, [loadOrder]);
 
   const handleDownloadInvoice = async () => {
     try {
@@ -31,11 +47,22 @@ export const OrderSuccess: React.FC = () => {
     }
   };
 
-  if (loading || !order) {
+  if (loading) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-16 text-center">
-        <div className="w-10 h-10 border-4 border-brand-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+      <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-3" aria-busy="true">
+        <img src="/logo/logo.png" alt="Quick Solutions" className="w-12 h-12 object-contain mx-auto animate-pulse" />
         <p className="text-slate-500 font-semibold text-xs">Confirming your order details...</p>
+      </div>
+    );
+  }
+
+  if (error || !order) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-16">
+        <StoreErrorState
+          title="Unable to load order details right now."
+          onRetry={loadOrder}
+        />
       </div>
     );
   }
@@ -49,7 +76,7 @@ export const OrderSuccess: React.FC = () => {
 
         <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white">Order Confirmed!</h1>
         <p className="text-xs text-slate-500 max-w-md mx-auto">
-          Thank you for ordering with Quick Solutions For U. Your order <strong className="text-brand-600">#{order.orderNumber}</strong> has been received.
+          Thank you for ordering with {businessName}. Your order <strong className="text-brand-600">#{order.orderNumber}</strong> has been received.
         </p>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-4">

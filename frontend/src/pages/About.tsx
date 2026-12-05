@@ -11,6 +11,7 @@ import {
   Target,
   Eye,
 } from 'lucide-react';
+import { useCMSQuery } from '../hooks/useStoreQueries';
 
 const fadeUp = (delay = 0) => ({
   initial: { opacity: 0, y: 20 },
@@ -80,6 +81,9 @@ const services: ServiceItem[] = [
 ];
 
 export const About: React.FC = () => {
+  const { data: cms } = useCMSQuery();
+  const businessName = cms?.businessInfo?.name?.trim() || 'Quick Solutions';
+
   return (
     <div className="w-full overflow-x-hidden">
       {/* ── Hero / Introduction ── */}
@@ -100,7 +104,7 @@ export const About: React.FC = () => {
             {...fadeUp()}
             className="text-2xl sm:text-4xl md:text-5xl font-extrabold tracking-tight leading-tight text-white"
           >
-            WELCOME TO QUICK SOLUTIONS
+            WELCOME TO {businessName.toUpperCase()}
           </motion.h1>
           <motion.p
             {...fadeUp(0.08)}

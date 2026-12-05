@@ -12,12 +12,11 @@ import Category, { normalizeCategoryImage } from '../models/Category';
 import CMSConfig from '../models/CMSConfig';
 import ImageAsset from '../models/ImageAsset';
 import {
-  deleteObject,
-  extractKeyFromUrl,
-  getObjectBuffer,
-  getObjectUrl,
-  isR2Configured,
-} from '../services/r2Service';
+  deleteFromCloudinary,
+  extractPublicIdFromUrl,
+  getCloudinaryUrl,
+  isCloudinaryConfigured,
+} from '../services/cloudinaryService';
 import { computeImageHash, isManagedStorageRef } from '../services/imageAssetService';
 
 interface ScannedRef {
@@ -43,16 +42,16 @@ const shouldDedupeRefs = args.has('--dedupe-refs');
 const shouldDeleteDuplicates = args.has('--delete-duplicates');
 
 const readManagedBuffer = async (ref: string): Promise<Buffer | null> => {
-  const key = extractKeyFromUrl(ref);
-  if (isR2Configured() && key) {
-    const r2Buf = await getObjectBuffer(key);
-    if (r2Buf) return r2Buf;
-  }
-
+  const key = extractPublicIdFromUrl(ref);
   if (key) {
-    const localCandidate = path.join(__dirname, '../../uploads', key);
-    if (fs.existsSync(localCandidate)) {
-      return fs.readFileSync(localCandidate);
+    const localCandidates = [
+      path.join(__dirname, '../../uploads', key),
+      path.join(__dirname, '../../uploads', `${key}.webp`),
+    ];
+    for (const localCandidate of localCandidates) {
+      if (fs.existsSync(localCandidate)) {
+        return fs.readFileSync(localCandidate);
+      }
     }
   }
 
@@ -72,7 +71,7 @@ const formatBytes = (bytes: number): string => {
 
 export const runImageAssetMigration = async () => {
   console.log('==========================================================');
-  console.log('   Quick Solutions For U — ImageAsset Deduplication Scan  ');
+  console.log('   Quick Solutions — ImageAsset Deduplication Scan  ');
   console.log('==========================================================');
   console.log(`Mode: ${isDryRun ? 'DRY RUN (no DB or R2 writes)' : 'LIVE'}`);
   console.log(`Rewrite duplicate refs: ${shouldDedupeRefs}`);
@@ -97,7 +96,7 @@ export const runImageAssetMigration = async () => {
       externalSkipped++;
       return;
     }
-    const key = extractKeyFromUrl(trimmed) || trimmed;
+    const key = extractPublicIdFromUrl(trimmed) || trimmed;
     managedRefs.push({ entity, docId, ref: trimmed, key });
   };
 
@@ -132,8 +131,8 @@ export const runImageAssetMigration = async () => {
       const canonicalUrl =
         /^https?:\/\//i.test(item.ref) || item.ref.startsWith('/uploads/')
           ? item.ref
-          : isR2Configured()
-          ? getObjectUrl(item.key)
+          : isCloudinaryConfigured()
+          ? getCloudinaryUrl(item.key)
           : `/uploads/${item.key}`;
       byKey.set(item.key, { url: canonicalUrl, refs: [] });
     }
@@ -249,7 +248,7 @@ export const runImageAssetMigration = async () => {
     for (const p of products) {
       let dirty = false;
       const newImages = (p.images || []).map((img) => {
-        const k = extractKeyFromUrl(img) || img;
+        const k = extractPublicIdFromUrl(img) || img;
         const map = rewriteMappings.get(img) || rewriteMappings.get(k);
         if (map && img !== map.canonicalUrl) {
           dirty = true;
@@ -265,7 +264,7 @@ export const runImageAssetMigration = async () => {
 
     for (const c of categories) {
       const imgObj = normalizeCategoryImage(c.image);
-      const k = extractKeyFromUrl(imgObj.url || imgObj.publicId) || '';
+      const k = extractPublicIdFromUrl(imgObj.url || imgObj.publicId) || '';
       const map = rewriteMappings.get(imgObj.url) || rewriteMappings.get(k);
       if (map) {
         await Category.updateOne(
@@ -279,7 +278,7 @@ export const runImageAssetMigration = async () => {
     for (const cms of cmsConfigs) {
       let cmsDirty = false;
       const heroBanners = (cms.heroBanners || []).map((hb) => {
-        const k = extractKeyFromUrl(hb.image) || hb.image;
+        const k = extractPublicIdFromUrl(hb.image) || hb.image;
         const map = rewriteMappings.get(hb.image) || rewriteMappings.get(k);
         if (map && hb.image !== map.canonicalUrl) {
           cmsDirty = true;
@@ -293,7 +292,7 @@ export const runImageAssetMigration = async () => {
       if (cmsDirty) updateFields.heroBanners = heroBanners;
 
       if (cms.promoBanner?.image) {
-        const k = extractKeyFromUrl(cms.promoBanner.image) || cms.promoBanner.image;
+        const k = extractPublicIdFromUrl(cms.promoBanner.image) || cms.promoBanner.image;
         const map = rewriteMappings.get(cms.promoBanner.image) || rewriteMappings.get(k);
         if (map && cms.promoBanner.image !== map.canonicalUrl) {
           updateFields['promoBanner.image'] = map.canonicalUrl;
@@ -303,7 +302,7 @@ export const runImageAssetMigration = async () => {
       }
 
       if (cms.dealOfTheDay?.image) {
-        const k = extractKeyFromUrl(cms.dealOfTheDay.image) || cms.dealOfTheDay.image;
+        const k = extractPublicIdFromUrl(cms.dealOfTheDay.image) || cms.dealOfTheDay.image;
         const map = rewriteMappings.get(cms.dealOfTheDay.image) || rewriteMappings.get(k);
         if (map && cms.dealOfTheDay.image !== map.canonicalUrl) {
           updateFields['dealOfTheDay.image'] = map.canonicalUrl;
@@ -317,10 +316,10 @@ export const runImageAssetMigration = async () => {
       }
     }
 
-    if (shouldDeleteDuplicates && objectsToDelete.length > 0 && isR2Configured()) {
-      console.log(`\nDeleting ${objectsToDelete.length} verified duplicate R2 object(s)...`);
+    if (shouldDeleteDuplicates && objectsToDelete.length > 0 && isCloudinaryConfigured()) {
+      console.log(`\nDeleting ${objectsToDelete.length} verified duplicate Cloudinary asset(s)...`);
       for (const dupKey of objectsToDelete) {
-        const res = await deleteObject(dupKey);
+        const res = await deleteFromCloudinary(dupKey);
         if (res.success) duplicatesDeleted++;
       }
     }

@@ -245,7 +245,7 @@ export const seedDatabase = async () => {
       return;
     }
 
-    console.log('Seeding Database for Quick Solutions For U...');
+    console.log('Seeding Database for Quick Solutions...');
 
     // 1. Admin User & Customer User
     const adminPassword = await bcrypt.hash('Admin@12345', 10);

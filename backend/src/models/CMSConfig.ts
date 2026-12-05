@@ -83,6 +83,15 @@ export interface ICMSConfig extends Document {
     address: string;
     gstin?: string;
     footerText?: string;
+    businessHours?: string;
+    mapEmbedUrl?: string;
+    legalJurisdiction?: string;
+    socialLinks?: {
+      instagram?: string;
+      youtube?: string;
+      facebook?: string;
+      twitter?: string;
+    };
   };
   shippingConfig?: {
     allProductsFreeShipping: boolean;
@@ -174,14 +183,23 @@ const CMSConfigSchema: Schema = new Schema(
       },
     ],
     businessInfo: {
-      name: { type: String, default: 'Quick Solutions For U' },
+      name: { type: String, default: 'Quick Solutions' },
       domain: { type: String, default: 'quicksolutionsforu.in' },
-      phone: { type: String, default: '+91 98765 43210' },
+      phone: { type: String, default: '+91 70103 32353' },
       email: { type: String, default: 'support@quicksolutionsforu.in' },
-      whatsapp: { type: String, default: '+91 98765 43210' },
-      address: { type: String, default: 'Plot 42, Tech Park, Main Ring Road, New Delhi 110001' },
-      gstin: { type: String, default: '07AAAAA0000A1Z5' },
-      footerText: { type: String, default: 'Quick Solutions For U is India’s authorized dealer & distributor of Hikvision, CP Plus, Dahua CCTV cameras & Copper RO Water Purifiers.' },
+      whatsapp: { type: String, default: '+91 70103 32353' },
+      address: { type: String, default: '310B, AA Builders Complex, Sivakasi Main Road, Malli, Srivilliputtur (TK), Virudhunagar (Dist) - 626141' },
+      gstin: { type: String, default: '' },
+      footerText: { type: String, default: 'Quick Solutions is India’s authorized dealer & distributor of Hikvision, CP Plus, Dahua CCTV cameras & Copper RO Water Purifiers.' },
+      businessHours: { type: String, default: 'Mon–Sat: 9:30 AM – 8:00 PM' },
+      mapEmbedUrl: { type: String, default: 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3935.1613487583536!2d77.68465577483896!3d9.494692190586417!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3b06dd1b3ebde03b%3A0xf45058f84b7b03f3!2sQUICK%20SOLUTIONS!5e0!3m2!1sen!2sin!4v1791686901663!5m2!1sen!2sin' },
+      legalJurisdiction: { type: String, default: 'Virudhunagar, Tamil Nadu, India' },
+      socialLinks: {
+        instagram: { type: String, default: '' },
+        youtube: { type: String, default: '' },
+        facebook: { type: String, default: '' },
+        twitter: { type: String, default: '' },
+      },
     },
     shippingConfig: {
       allProductsFreeShipping: { type: Boolean, default: false },

@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { X, Printer, Download, ArrowLeft, ShieldCheck, Loader2 } from 'lucide-react';
 import axios from 'axios';
 import type { Order } from '../../types';
+import { useCMSQuery } from '../../hooks/useStoreQueries';
 
 interface InvoiceModalProps {
   order: Order | any;
@@ -13,6 +14,7 @@ interface InvoiceModalProps {
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, isOpen = true, onClose, cmsBusinessInfo }) => {
   const printRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
+  const { data: cms } = useCMSQuery();
 
   // Close on Escape key
   useEffect(() => {
@@ -52,13 +54,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, isOpen = true
     }
   };
 
-  const seller = cmsBusinessInfo || {
-    name: 'Quick Solutions For U',
-    address: 'Plot 42, Tech Park, Main Ring Road, New Delhi 110001',
-    gstin: '07AAAAA0000A1Z5',
-    phone: '+91 98765 43210',
-    email: 'support@quicksolutionsforu.in',
-    domain: 'quicksolutionsforu.in',
+  const seller = cmsBusinessInfo || cms?.businessInfo || {
+    name: 'Quick Solutions',
+    address: '',
+    gstin: '',
+    phone: '',
+    email: '',
+    domain: '',
   };
 
   const addr = order.shippingAddress || {};

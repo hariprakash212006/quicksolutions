@@ -3,17 +3,23 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useCart } from '../context/CartContext';
-import { Package, LogOut, Download, Truck, CheckCircle2, User, MapPin, Save, Edit, Trash2, Heart, ShoppingCart, Eye, FileText, ArrowRight } from 'lucide-react';
+import { Package, LogOut, Download, Truck, CheckCircle2, User, MapPin, Save, Edit, Trash2, Heart, ShoppingCart, Eye, FileText, ArrowRight, CreditCard, XCircle, Loader2 } from 'lucide-react';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Order } from '../types';
 import { InvoiceModal } from '../components/common/InvoiceModal';
 import { getImageUrl } from '../utils/imageUrl';
+import { TestPaymentModal } from '../components/payment/TestPaymentModal';
+import {
+  openLiveRazorpayCheckout,
+  verifyMockRazorpayPayment,
+  type CreateRazorpayResponse,
+} from '../utils/razorpayFlow';
 
 export const Account: React.FC = () => {
   const { user, logout, loading: authLoading, refreshUser } = useAuth();
   const { wishlist, toggleWishlist } = useWishlist();
-  const { addToCart } = useCart();
+  const { addToCart, clearCart } = useCart();
   const [searchParams] = useSearchParams();
   const tabFromUrl = searchParams.get('tab');
   const initialTab = (['orders', 'profile', 'addresses', 'wishlist'].includes(tabFromUrl || '') ? tabFromUrl : 'orders') as 'orders' | 'profile' | 'addresses' | 'wishlist';
@@ -22,6 +28,14 @@ export const Account: React.FC = () => {
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'orders' | 'profile' | 'addresses' | 'wishlist'>(initialTab);
   const [invoiceOrder, setInvoiceOrder] = useState<any | null>(null);
+  const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState<string>('');
+  const [mockPaySession, setMockPaySession] = useState<{
+    order: Order;
+    createData: CreateRazorpayResponse;
+  } | null>(null);
+  const [mockVerifying, setMockVerifying] = useState(false);
 
   useEffect(() => {
     const t = searchParams.get('tab');
@@ -68,19 +82,99 @@ export const Account: React.FC = () => {
     }
   };
 
+  const fetchMyOrders = async () => {
+    try {
+      const res = await axios.get('/api/orders/my-orders');
+      if (res.data.success) setOrders(res.data.orders);
+    } catch {
+      // silent
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (user) {
-      axios.get('/api/orders/my-orders').then((res) => {
-        if (res.data.success) setOrders(res.data.orders);
-        setOrdersLoading(false);
-      }).catch(() => setOrdersLoading(false));
-      
+      fetchMyOrders();
+
       axios.get('/api/addresses').then((res) => {
         if (res.data.success) setAddresses(res.data.addresses);
         setAddressLoading(false);
       }).catch(() => setAddressLoading(false));
     }
   }, [user]);
+
+  const handleRetryOrderPayment = async (ord: Order) => {
+    setOrderActionError('');
+    setPayingOrderId(ord._id);
+    try {
+      const { data } = await axios.post<CreateRazorpayResponse>('/api/payments/razorpay/create', {
+        orderId: ord._id,
+      });
+
+      if (data.isMock || data.razorpayOrderId?.startsWith('order_mock_')) {
+        setMockPaySession({ order: ord, createData: data });
+        return;
+      }
+
+      await openLiveRazorpayCheckout({
+        orderId: ord._id,
+        createData: data,
+        paymentMethod: ord.paymentMethod,
+        prefill: {
+          name: ord.shippingAddress?.fullName || user?.name,
+          contact: ord.shippingAddress?.phone || user?.phone,
+          email: user?.email,
+        },
+      });
+      clearCart();
+      await fetchMyOrders();
+      navigate(`/order-success/${ord._id}`);
+    } catch (err: any) {
+      setOrderActionError(err.response?.data?.message || err.message || 'Payment failed. Please try again.');
+    } finally {
+      setPayingOrderId(null);
+    }
+  };
+
+  const handleConfirmMockRetry = async () => {
+    if (!mockPaySession) return;
+    setMockVerifying(true);
+    setOrderActionError('');
+    try {
+      await verifyMockRazorpayPayment(
+        mockPaySession.order._id,
+        mockPaySession.createData.razorpayOrderId
+      );
+      const paidOrderId = mockPaySession.order._id;
+      setMockPaySession(null);
+      clearCart();
+      await fetchMyOrders();
+      navigate(`/order-success/${paidOrderId}`);
+    } catch (err: any) {
+      setOrderActionError(err.response?.data?.message || err.message || 'Payment verification failed');
+      setMockPaySession(null);
+    } finally {
+      setMockVerifying(false);
+    }
+  };
+
+  const handleCancelUnpaidOrder = async (ord: Order) => {
+    if (!window.confirm(`Cancel order #${ord.orderNumber}?`)) return;
+    setOrderActionError('');
+    setCancellingOrderId(ord._id);
+    try {
+      await axios.post('/api/payments/razorpay/cancel', {
+        orderId: ord._id,
+        reason: 'Cancelled by customer from My Orders',
+      });
+      await fetchMyOrders();
+    } catch (err: any) {
+      setOrderActionError(err.response?.data?.message || 'Failed to cancel order');
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
 
   const handleAddressSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,7 +208,7 @@ export const Account: React.FC = () => {
   const getStatusStepIndex = (status: string) => {
     const steps = ['Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered'];
     const idx = steps.indexOf(status);
-    return idx === -1 ? 1 : idx + 1;
+    return idx === -1 ? 0 : idx + 1;
   };
 
   if (authLoading) {
@@ -189,6 +283,12 @@ export const Account: React.FC = () => {
           <span className="text-xs text-slate-500 font-semibold">{orders.length} total orders</span>
         </div>
 
+        {orderActionError && (
+          <div role="alert" className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs font-semibold text-red-600 dark:text-red-400">
+            {orderActionError}
+          </div>
+        )}
+
         {ordersLoading ? (
           <div className="h-40 bg-slate-200 dark:bg-slate-800 rounded-2xl animate-pulse" />
         ) : orders.length === 0 ? (
@@ -200,6 +300,18 @@ export const Account: React.FC = () => {
         ) : (
           orders.map((ord) => {
             const stepIdx = getStatusStepIndex(ord.orderStatus);
+            const canRetryPayment =
+              ord.paymentMethod !== 'COD' &&
+              ord.paymentInfo?.status !== 'Paid' &&
+              !['Cancelled', 'Refunded', 'Delivered'].includes(ord.orderStatus);
+            const isInvoiceAvailable =
+              ord.paymentMethod === 'COD' || ord.paymentInfo?.status === 'Paid';
+            const statusBadgeClass =
+              ord.orderStatus === 'Cancelled'
+                ? 'text-red-600 bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800'
+                : ord.orderStatus === 'Payment Pending' || ord.orderStatus === 'Pending'
+                  ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800'
+                  : 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800';
             return (
               <div
                 key={ord._id}
@@ -214,42 +326,76 @@ export const Account: React.FC = () => {
                       Placed on {new Date(ord.createdAt).toLocaleDateString('en-IN')}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setInvoiceOrder(ord)}
-                      className="text-xs bg-brand-50 dark:bg-brand-950/60 hover:bg-brand-100 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 transition"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-brand-600" /> View Invoice
-                    </button>
-                    <button
-                      onClick={async () => {
-                        try {
-                          const res = await axios.get(`/api/orders/${ord._id}/invoice`, { responseType: 'blob' });
-                          const url = window.URL.createObjectURL(new Blob([res.data]));
-                          const link = document.createElement('a');
-                          link.href = url;
-                          link.setAttribute('download', `Invoice-${ord.orderNumber}.pdf`);
-                          document.body.appendChild(link);
-                          link.click();
-                          link.parentNode?.removeChild(link);
-                        } catch (err) {
-                          alert('Failed to download invoice');
-                        }
-                      }}
-                      className="text-xs bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-3 py-1.5 rounded-xl font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition"
-                    >
-                      <Download className="w-3.5 h-3.5 text-brand-600" /> PDF
-                    </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canRetryPayment && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleRetryOrderPayment(ord)}
+                          disabled={payingOrderId === ord._id || cancellingOrderId === ord._id}
+                          className="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-3.5 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-sm transition"
+                        >
+                          {payingOrderId === ord._id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CreditCard className="w-3.5 h-3.5" />
+                          )}
+                          Pay Now (₹{ord.totalPrice.toLocaleString('en-IN')})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCancelUnpaidOrder(ord)}
+                          disabled={cancellingOrderId === ord._id || payingOrderId === ord._id}
+                          className="text-xs bg-red-50 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 transition"
+                        >
+                          {cancellingOrderId === ord._id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <XCircle className="w-3.5 h-3.5" />
+                          )}
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                    {isInvoiceAvailable && (
+                      <>
+                        <button
+                          onClick={() => setInvoiceOrder(ord)}
+                          className="text-xs bg-brand-50 dark:bg-brand-950/60 hover:bg-brand-100 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 transition"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-brand-600" /> View Invoice
+                        </button>
+                        <button
+                          onClick={async () => {
+                            try {
+                              const res = await axios.get(`/api/orders/${ord._id}/invoice`, { responseType: 'blob' });
+                              const url = window.URL.createObjectURL(new Blob([res.data]));
+                              const link = document.createElement('a');
+                              link.href = url;
+                              link.setAttribute('download', `Invoice-${ord.orderNumber}.pdf`);
+                              document.body.appendChild(link);
+                              link.click();
+                              link.parentNode?.removeChild(link);
+                            } catch (err) {
+                              alert('Failed to download invoice');
+                            }
+                          }}
+                          className="text-xs bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-3 py-1.5 rounded-xl font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition"
+                        >
+                          <Download className="w-3.5 h-3.5 text-brand-600" /> PDF
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 {/* Live Order Tracking Timeline */}
                 <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                       <Truck className="w-4 h-4 text-brand-600" /> Live Delivery Progress
                     </span>
-                    <span className="text-xs font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 px-3 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
+                    <span className={`text-xs font-bold px-3 py-0.5 rounded-full border ${statusBadgeClass}`}>
                       Status: {ord.orderStatus}
                     </span>
                   </div>
@@ -645,6 +791,24 @@ export const Account: React.FC = () => {
         order={invoiceOrder}
         isOpen={!!invoiceOrder}
         onClose={() => setInvoiceOrder(null)}
+      />
+
+      <TestPaymentModal
+        isOpen={Boolean(mockPaySession)}
+        orderNumber={mockPaySession?.createData.orderNumber || ''}
+        razorpayOrderId={mockPaySession?.createData.razorpayOrderId || ''}
+        amountRupees={
+          mockPaySession
+            ? Math.round(mockPaySession.createData.amount / 100)
+            : 0
+        }
+        paymentMethod={mockPaySession?.order.paymentMethod || 'UPI'}
+        loading={mockVerifying}
+        onConfirmSuccess={handleConfirmMockRetry}
+        onDismiss={() => {
+          setMockPaySession(null);
+          setOrderActionError('Payment was cancelled. You can click Pay Now anytime while the order is Payment Pending.');
+        }}
       />
     </div>
   );

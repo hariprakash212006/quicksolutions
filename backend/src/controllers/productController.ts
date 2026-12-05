@@ -264,6 +264,10 @@ export const validateCartItems = asyncHandler(async (req: Request, res: Response
 // ── Search Suggestions ────────────────────────────────────────────────────────
 
 export const searchSuggestions = asyncHandler(async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
   const q = (req.query.q as string) || '';
   if (q.length < 2) {
     res.json({ success: true, suggestions: [] });

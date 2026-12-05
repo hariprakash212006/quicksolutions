@@ -40,14 +40,15 @@ export const createRazorpayOrder = asyncHandler(async (req: AuthRequest, res: Re
     throw new AppError('Order has already been paid and verified.', 400);
   }
 
-  if (order.orderStatus === 'Cancelled') {
-    throw new AppError('Cannot initiate payment for a cancelled order.', 400);
+  if (['Cancelled', 'Refunded', 'Delivered'].includes(order.orderStatus)) {
+    throw new AppError(`Cannot initiate payment for an order with status "${order.orderStatus}".`, 400);
   }
 
-  const { key_id, key_secret, isMock, instance } = getRazorpayInstance();
+  const { key_id, isMock, instance } = getRazorpayInstance();
   const amountInPaise = Math.round(order.totalPrice * 100);
 
   let razorpayOrderId: string;
+  let usedMockMode = isMock;
 
   if (isMock) {
     razorpayOrderId = `order_mock_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
@@ -66,6 +67,7 @@ export const createRazorpayOrder = asyncHandler(async (req: AuthRequest, res: Re
       razorpayOrderId = rzpOrder.id;
     } catch (rzpErr: any) {
       if (process.env.NODE_ENV !== 'production') {
+        usedMockMode = true;
         razorpayOrderId = `order_mock_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
       } else {
         throw new AppError(`Payment Gateway Error: ${rzpErr.message || 'Unable to create Razorpay order'}`, 502);
@@ -85,7 +87,7 @@ export const createRazorpayOrder = asyncHandler(async (req: AuthRequest, res: Re
     currency: 'INR',
     razorpayOrderId,
     orderNumber: order.orderNumber,
-    isMock,
+    isMock: usedMockMode,
   });
 });
 
@@ -109,6 +111,10 @@ export const verifyRazorpayPayment = asyncHandler(async (req: AuthRequest, res: 
     return;
   }
 
+  if (order.orderStatus === 'Cancelled') {
+    throw new AppError('This order has been cancelled and can no longer be paid.', 400);
+  }
+
   // Cross-check Razorpay order ID matches the order in DB
   if (order.paymentInfo?.razorpayOrderId && order.paymentInfo.razorpayOrderId !== razorpay_order_id) {
     throw new AppError('Security Alert: Razorpay Order ID mismatch.', 400);
@@ -122,7 +128,10 @@ export const verifyRazorpayPayment = asyncHandler(async (req: AuthRequest, res: 
     .update(expectedBody)
     .digest('hex');
 
-  const isMockDev = isMock && razorpay_order_id.startsWith('order_mock_');
+  const isMockDev =
+    (isMock || process.env.NODE_ENV !== 'production') &&
+    razorpay_order_id.startsWith('order_mock_') &&
+    order.paymentInfo?.razorpayOrderId === razorpay_order_id;
   let isSignatureValid = false;
 
   if (isMockDev) {
@@ -209,6 +218,15 @@ export const cancelRazorpayPayment = asyncHandler(async (req: AuthRequest, res: 
     throw new AppError('Cannot cancel an order that is already paid.', 400);
   }
 
+  if (order.orderStatus === 'Cancelled') {
+    res.json({
+      success: true,
+      message: 'Order is already cancelled.',
+      order,
+    });
+    return;
+  }
+
   // Restore inventory stock back to products
   for (const item of order.orderItems) {
     await Product.findByIdAndUpdate(item.product, {
@@ -231,5 +249,6 @@ export const cancelRazorpayPayment = asyncHandler(async (req: AuthRequest, res: 
   res.json({
     success: true,
     message: 'Unpaid order cancelled and stock released back to inventory.',
+    order,
   });
 });

@@ -1,16 +1,17 @@
 {
   "name": "quick-solutions-backend",
   "version": "1.0.0",
-  "description": "Backend API for Quick Solutions For U e-commerce platform",
+  "description": "Backend API for Quick Solutions e-commerce platform",
   "main": "dist/server.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
     "seed": "ts-node src/utils/seeder.ts",
-    "migrate:r2": "ts-node src/scripts/migrateImagesToR2.ts",
+    "migrate:cloudinary": "ts-node src/scripts/migrateImagesToCloudinary.ts",
     "migrate:image-assets": "ts-node src/scripts/migrateImageAssets.ts",
-    "test:dedupe": "ts-node src/tests/imageDeduplication.test.ts"
+    "test:dedupe": "ts-node src/tests/imageDeduplication.test.ts",
+    "test:deals": "ts-node src/tests/dealLogic.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1158.0",

@@ -104,6 +104,36 @@
     100% { background-position: 200% 0; }
   }
 
+  @keyframes logo-breathe {
+    0%, 100% { transform: scale(1); opacity: 0.96; }
+    50% { transform: scale(1.03); opacity: 1; }
+  }
+
+  @keyframes logo-sheen {
+    0% { transform: translateX(-140%) skewX(-20deg); opacity: 0; }
+    35% { opacity: 0.55; }
+    65% { opacity: 0.55; }
+    100% { transform: translateX(220%) skewX(-20deg); opacity: 0; }
+  }
+
+  @keyframes indeterminate-bar {
+    0% { transform: translateX(-100%) scaleX(0.35); }
+    50% { transform: translateX(35%) scaleX(0.65); }
+    100% { transform: translateX(120%) scaleX(0.35); }
+  }
+
+  .animate-logo-breathe {
+    animation: logo-breathe 2.6s ease-in-out infinite;
+  }
+
+  .animate-logo-sheen {
+    animation: logo-sheen 2.4s ease-in-out infinite;
+  }
+
+  .animate-indeterminate-bar {
+    animation: indeterminate-bar 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
   /* Gradient Text */
   .gradient-text {
     @apply bg-gradient-to-r from-brand-500 via-cyan-400 to-brand-400 bg-clip-text text-transparent;
@@ -178,6 +208,20 @@
 @media (max-width: 768px) {
   input, select, textarea {
     font-size: 16px !important;
+  }
+}
+
+/* Respect user reduced-motion preferences across all loading & UI animations */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after,
+  .animate-logo-breathe,
+  .animate-logo-sheen,
+  .animate-indeterminate-bar,
+  .animate-marquee,
+  .animate-ping,
+  .animate-pulse,
+  .animate-bounce {
+    animation: none !important;
   }
 }
 

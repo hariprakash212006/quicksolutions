@@ -145,7 +145,7 @@ const migrateImage = async (
 
 export const runMigration = async () => {
   console.log('====================================================');
-  console.log('   Quick Solutions For U - Cloudflare R2 Migration   ');
+  console.log('   Quick Solutions - Cloudflare R2 Migration   ');
   console.log('====================================================\n');
 
   if (!isR2Configured()) {

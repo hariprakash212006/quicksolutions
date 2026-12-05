@@ -11,8 +11,9 @@ import { useWishlist } from '../../context/WishlistContext';
 import { useTheme } from '../../context/ThemeContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
-import type { Product, Category } from '../../types';
+import type { Product } from '../../types';
 import { extractImageUrl, getImageUrl } from '../../utils/imageUrl';
+import { useCMSQuery, useCategoriesTreeQuery } from '../../hooks/useStoreQueries';
 
 export const Header: React.FC = () => {
   const { user } = useAuth();
@@ -21,13 +22,21 @@ export const Header: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
+  const { data: cms, isPending: cmsPending } = useCMSQuery();
+  const { data: categoriesData } = useCategoriesTreeQuery();
+  const categoryTree = categoriesData?.tree || [];
+  const supportPhone = cms?.businessInfo?.phone?.trim() || '';
+  const whatsappDigits = (cms?.businessInfo?.whatsapp || cms?.businessInfo?.phone || '').replace(/\D/g, '');
+  const storeName = cms?.businessInfo?.name?.trim() || 'QUICK SOLUTIONS';
+  const announcementActive = cms?.announcementBar?.active !== false && Boolean(cms?.announcementBar?.text?.trim());
+  const announcementText = cms?.announcementBar?.text?.trim() || '';
+  const announcementLink = cms?.announcementBar?.link?.trim() || '';
+
   const [searchQuery, setSearchQuery] = useState('');
   const [suggestions, setSuggestions] = useState<Product[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [cms, setCms] = useState<any>(null);
-  const [categoryTree, setCategoryTree] = useState<Category[]>([]);
   const [searchFocused, setSearchFocused] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -43,31 +52,32 @@ export const Header: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    axios.get('/api/cms').then((res) => {
-      if (res.data.success) setCms(res.data.cms);
-    }).catch(console.error);
-    axios.get('/api/categories/tree').then((res) => {
-      if (res.data.success) setCategoryTree(res.data.tree || []);
-    }).catch(console.error);
-  }, []);
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
 
-  useEffect(() => {
-    const fetchSuggestions = async () => {
-      if (searchQuery.trim().length >= 2) {
-        try {
-          const res = await axios.get(`/api/products/search?q=${encodeURIComponent(searchQuery)}`);
-          if (res.data.success) {
-            setSuggestions(res.data.suggestions);
-            setShowSuggestions(true);
-          }
-        } catch { /* silent */ }
-      } else {
-        setSuggestions([]);
-        setShowSuggestions(false);
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await axios.get(`/api/products/search?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
+        if (res.data.success) {
+          setSuggestions(res.data.suggestions);
+          setShowSuggestions(true);
+        }
+      } catch {
+        /* aborted or transient */
       }
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
     };
-    const timer = setTimeout(fetchSuggestions, 250);
-    return () => clearTimeout(timer);
   }, [searchQuery]);
 
   useEffect(() => {
@@ -139,15 +149,19 @@ export const Header: React.FC = () => {
           
           {/* Support Phone Link */}
           <div className="flex items-center shrink-0">
-            <a
-              href={`tel:${cms?.businessInfo?.phone || '+919876543210'}`}
-              className="flex items-center gap-1.5 text-slate-200 hover:text-white transition-colors bg-slate-900/90 hover:bg-slate-800 px-2 py-0.5 rounded-full border border-slate-800 text-[9.5px] sm:text-[11px] font-bold shrink-0 shadow-sm"
-              title="Call Customer Support"
-            >
-              <Phone className="w-3 h-3 text-brand-400 shrink-0" />
-              <span className="hidden xs:inline text-slate-400">SUPPORT:</span>
-              <span className="text-white tracking-tight">{cms?.businessInfo?.phone || '+91 98765 43210'}</span>
-            </a>
+            {cmsPending && !cms ? (
+              <div className="h-5 w-28 sm:w-36 rounded-full bg-slate-800/80 animate-pulse" aria-hidden="true" />
+            ) : supportPhone ? (
+              <a
+                href={`tel:${supportPhone}`}
+                className="flex items-center gap-1.5 text-slate-200 hover:text-white transition-colors bg-slate-900/90 hover:bg-slate-800 px-2 py-0.5 rounded-full border border-slate-800 text-[9.5px] sm:text-[11px] font-bold shrink-0 shadow-sm"
+                title="Call Customer Support"
+              >
+                <Phone className="w-3 h-3 text-brand-400 shrink-0" />
+                <span className="hidden xs:inline text-slate-400">SUPPORT:</span>
+                <span className="text-white tracking-tight">{supportPhone}</span>
+              </a>
+            ) : null}
           </div>
 
           {/* Running Ticker / Marquee Announcement */}
@@ -156,42 +170,31 @@ export const Header: React.FC = () => {
             <div className="absolute left-0 top-0 bottom-0 w-3 sm:w-5 bg-gradient-to-r from-slateCustom-950 to-transparent z-10 pointer-events-none" />
             <div className="absolute right-0 top-0 bottom-0 w-3 sm:w-5 bg-gradient-to-l from-slateCustom-950 to-transparent z-10 pointer-events-none" />
             
-            <div className="inline-flex items-center gap-6 whitespace-nowrap animate-marquee shrink-0 hover:[animation-play-state:paused] cursor-default text-[9.5px] sm:text-[11px] tracking-wider text-slate-300">
-              {/* First Track */}
-              <div className="inline-flex items-center gap-5 sm:gap-6 shrink-0">
-                <span className="flex items-center gap-1.5 text-slate-200">
-                  <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-                  <span>{cms?.announcementBar?.text || 'AUTHORIZED DEALER • ORIGINAL WARRANTY • 24/7 SUPPORT'}</span>
-                </span>
-                <span className="text-brand-400 font-bold">•</span>
-                <span className="text-amber-300 font-bold flex items-center gap-1">
-                  <Zap className="w-3 h-3 text-amber-400 shrink-0" />
-                  FESTIVE DISCOUNTS LIVE ON CCTV & RO PURIFIERS
-                </span>
-                <span className="text-brand-400 font-bold">•</span>
-                <span className="text-cyan-300 font-medium">
-                  FREE ON-SITE DEMO & EXPERT INSTALLATION
-                </span>
-                <span className="text-brand-400 font-bold">•</span>
+            {cmsPending && !cms ? (
+              <div className="h-3.5 w-48 sm:w-80 mx-auto rounded-full bg-slate-800/70 animate-pulse" aria-hidden="true" />
+            ) : announcementActive ? (
+              <div className="inline-flex items-center gap-6 whitespace-nowrap animate-marquee shrink-0 hover:[animation-play-state:paused] cursor-default text-[9.5px] sm:text-[11px] tracking-wider text-slate-300">
+                {[0, 1].map((trackIdx) => (
+                  <div
+                    key={trackIdx}
+                    className="inline-flex items-center gap-5 sm:gap-6 shrink-0"
+                    aria-hidden={trackIdx === 1}
+                  >
+                    <span className="flex items-center gap-1.5 text-slate-200">
+                      <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+                      {announcementLink ? (
+                        <RouterLink to={announcementLink} className="hover:text-white transition-colors">
+                          {announcementText}
+                        </RouterLink>
+                      ) : (
+                        <span>{announcementText}</span>
+                      )}
+                    </span>
+                    <span className="text-brand-400 font-bold">•</span>
+                  </div>
+                ))}
               </div>
-              {/* Duplicate Track for Seamless Loop */}
-              <div className="inline-flex items-center gap-5 sm:gap-6 shrink-0" aria-hidden="true">
-                <span className="flex items-center gap-1.5 text-slate-200">
-                  <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-                  <span>{cms?.announcementBar?.text || 'AUTHORIZED DEALER • ORIGINAL WARRANTY • 24/7 SUPPORT'}</span>
-                </span>
-                <span className="text-brand-400 font-bold">•</span>
-                <span className="text-amber-300 font-bold flex items-center gap-1">
-                  <Zap className="w-3 h-3 text-amber-400 shrink-0" />
-                  FESTIVE DISCOUNTS LIVE ON CCTV & RO PURIFIERS
-                </span>
-                <span className="text-brand-400 font-bold">•</span>
-                <span className="text-cyan-300 font-medium">
-                  FREE ON-SITE DEMO & EXPERT INSTALLATION
-                </span>
-                <span className="text-brand-400 font-bold">•</span>
-              </div>
-            </div>
+            ) : null}
           </div>
 
           {/* Quick Help & Admin Panel (Desktop & Mobile) */}
@@ -250,7 +253,7 @@ export const Header: React.FC = () => {
                 <span className={`font-black tracking-tight text-slate-900 dark:text-white leading-tight transition-all duration-300 truncate ${
                   scrolled ? 'text-xs xs:text-sm sm:text-base md:text-xl' : 'text-xs xs:text-sm sm:text-lg md:text-2xl'
                 }`}>
-                  QUICK SOLUTIONS
+                  {storeName.toUpperCase()}
                 </span>
                 <span className="text-[7.5px] xs:text-[8.5px] sm:text-[10px] md:text-[11px] font-bold tracking-[0.16em] text-brand-600 dark:text-brand-400 uppercase leading-none truncate">
                   SECURITY • SOLAR • RO
@@ -649,7 +652,7 @@ export const Header: React.FC = () => {
                   />
                   <div className="flex flex-col">
                     <span className="font-black text-sm text-slate-900 dark:text-white leading-none">
-                      QUICK SOLUTIONS
+                      {storeName.toUpperCase()}
                     </span>
                     <span className="text-[8px] font-bold tracking-[0.2em] text-brand-600 dark:text-brand-400 uppercase mt-0.5">
                       SECURITY • SOLAR • RO
@@ -666,23 +669,29 @@ export const Header: React.FC = () => {
               </div>
 
               {/* Quick Contact Bar */}
-              <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 flex gap-2">
-                <a
-                  href={`tel:${cms?.businessInfo?.phone || '+919876543210'}`}
-                  className="flex-1 py-2.5 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1.5 font-bold text-slate-800 dark:text-slate-200 text-xs shadow-sm hover:border-brand-500 transition"
-                >
-                  <Phone className="w-3.5 h-3.5 text-brand-600" />
-                  <span>Call Us</span>
-                </a>
-                <a
-                  href={`https://wa.me/${cms?.businessInfo?.phone?.replace(/\D/g, '') || '919876543210'}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl flex items-center justify-center gap-1.5 font-bold text-xs shadow-sm transition"
-                >
-                  <span>💬 WhatsApp</span>
-                </a>
-              </div>
+              {(supportPhone || whatsappDigits) && (
+                <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 flex gap-2">
+                  {supportPhone && (
+                    <a
+                      href={`tel:${supportPhone}`}
+                      className="flex-1 py-2.5 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1.5 font-bold text-slate-800 dark:text-slate-200 text-xs shadow-sm hover:border-brand-500 transition"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-brand-600" />
+                      <span>Call Us</span>
+                    </a>
+                  )}
+                  {whatsappDigits && (
+                    <a
+                      href={`https://wa.me/${whatsappDigits}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl flex items-center justify-center gap-1.5 font-bold text-xs shadow-sm transition"
+                    >
+                      <span>💬 WhatsApp</span>
+                    </a>
+                  )}
+                </div>
+              )}
 
               {/* Drawer Links */}
               <div className="flex-1 overflow-y-auto p-4 space-y-4">

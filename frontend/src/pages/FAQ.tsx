@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronDown, MessageCircle, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useCMSQuery } from '../hooks/useStoreQueries';
+import type { ShippingConfig } from '../types';
 
 interface FAQItem {
   q: string;
@@ -13,14 +15,28 @@ interface FAQSection {
   items: FAQItem[];
 }
 
-const faqData: FAQSection[] = [
+function buildDeliveryAnswer(shippingConfig?: ShippingConfig): string {
+  if (!shippingConfig) {
+    return 'Delivery fees and free-shipping eligibility are calculated automatically at checkout based on current store settings. Products are dispatched within 24 hours on business days.';
+  }
+  if (shippingConfig.allProductsFreeShipping) {
+    return 'Yes! We currently offer free express delivery across all products. Products are dispatched within 24 hours on business days.';
+  }
+  const threshold = Number(shippingConfig.freeShippingThreshold ?? 0);
+  const fee = Number(shippingConfig.defaultShippingFee ?? 0);
+  if (shippingConfig.enabled !== false && threshold > 0) {
+    return `Yes! We offer free express delivery on orders above ₹${threshold.toLocaleString('en-IN')}. Orders below that threshold have a standard ₹${fee.toLocaleString('en-IN')} shipping fee (unless specified per item). Products are dispatched within 24 hours on business days.`;
+  }
+  return `Standard delivery carries a flat ₹${fee.toLocaleString('en-IN')} shipping fee unless free delivery is marked on the item. Products are dispatched within 24 hours on business days.`;
+}
+
+const staticFaqSections: FAQSection[] = [
   {
     category: '🛒 Orders & Delivery',
     items: [
-      { q: 'Do you offer free delivery?', a: 'Yes! We offer free express delivery on all orders above ₹2,000. Orders below that threshold have a flat ₹99 shipping fee. Products are dispatched within 24 hours on business days.' },
       { q: 'How long does delivery take?', a: 'Standard delivery takes 3–5 business days. For metro cities (Delhi, Mumbai, Bangalore, Chennai, Hyderabad), we often deliver within 1–2 days via express courier partners.' },
       { q: 'Can I track my order?', a: 'Yes. Once your order is dispatched, you will receive a tracking link via SMS and email. You can also check your order status in the "My Account" section.' },
-      { q: 'Do you accept Cash on Delivery (COD)?', a: 'Yes, we accept COD for orders up to ₹15,000. For higher-value orders, we require online payment via UPI, Debit/Credit Card, or Net Banking through Razorpay.' },
+      { q: 'Do you accept Cash on Delivery (COD)?', a: 'Cash on Delivery availability depends on the product and is shown clearly at checkout. Online payments via UPI, Debit/Credit Card, and Net Banking are supported through Razorpay.' },
     ],
   },
   {
@@ -95,8 +111,42 @@ const FAQAccordion: React.FC<{ item: FAQItem; isOpen: boolean; onToggle: () => v
 );
 
 export const FAQ: React.FC = () => {
+  const { data: cms } = useCMSQuery();
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState(0);
+
+  const faqData: FAQSection[] = useMemo(() => {
+    const base = staticFaqSections.map((sec, idx) =>
+      idx === 0
+        ? {
+            ...sec,
+            items: [
+              { q: 'Do you offer free delivery?', a: buildDeliveryAnswer(cms?.shippingConfig) },
+              ...sec.items,
+            ],
+          }
+        : sec
+    );
+
+    if (cms?.faqs && cms.faqs.length > 0) {
+      const grouped = new Map<string, FAQItem[]>();
+      for (const f of cms.faqs) {
+        const cat = f.category?.trim() || 'Store Policies';
+        if (!grouped.has(cat)) grouped.set(cat, []);
+        grouped.get(cat)!.push({ q: f.question, a: f.answer });
+      }
+      const cmsSections: FAQSection[] = Array.from(grouped.entries()).map(([category, items]) => ({
+        category,
+        items,
+      }));
+      return [...cmsSections, ...base];
+    }
+
+    return base;
+  }, [cms?.shippingConfig, cms?.faqs]);
+
+  const safeSectionIndex = activeSection < faqData.length ? activeSection : 0;
+  const whatsappDigits = (cms?.businessInfo?.whatsapp || cms?.businessInfo?.phone || '').replace(/\D/g, '');
 
   const toggle = (key: string) => setOpenItem(openItem === key ? null : key);
 
@@ -147,7 +197,7 @@ export const FAQ: React.FC = () => {
               key={section.category}
               onClick={() => setActiveSection(i)}
               className={`text-xs font-semibold px-4 py-2.5 rounded-full transition whitespace-nowrap shrink-0 ${
-                activeSection === i
+                safeSectionIndex === i
                   ? 'bg-brand-600 text-white shadow-md shadow-brand-600/20 font-bold'
                   : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-brand-400 hover:text-brand-600 dark:hover:text-brand-400'
               }`}
@@ -160,7 +210,7 @@ export const FAQ: React.FC = () => {
         {/* Questions */}
         <AnimatePresence mode="wait">
           <motion.div
-            key={activeSection}
+            key={safeSectionIndex}
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
@@ -168,10 +218,10 @@ export const FAQ: React.FC = () => {
             className="space-y-3"
           >
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mb-4">
-              {faqData[activeSection].category}
+              {faqData[safeSectionIndex].category}
             </h2>
-            {faqData[activeSection].items.map((item, i) => {
-              const key = `${activeSection}-${i}`;
+            {faqData[safeSectionIndex].items.map((item, i) => {
+              const key = `${safeSectionIndex}-${i}`;
               return (
                 <FAQAccordion
                   key={key}
@@ -189,15 +239,17 @@ export const FAQ: React.FC = () => {
           <h3 className="text-xl font-extrabold">Still Have Questions?</h3>
           <p className="text-emerald-100 text-sm">Chat with our experts on WhatsApp — we typically reply within minutes.</p>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
-            <a
-              href="https://wa.me/919876543210?text=Hi! I have a question about your products."
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-white text-emerald-700 font-bold px-6 py-3 rounded-xl hover:bg-emerald-50 transition"
-            >
-              <MessageCircle className="w-4 h-4" />
-              Chat on WhatsApp
-            </a>
+            {whatsappDigits && (
+              <a
+                href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent('Hi! I have a question about your products.')}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full sm:w-auto flex items-center justify-center gap-2 bg-white text-emerald-700 font-bold px-6 py-3 rounded-xl hover:bg-emerald-50 transition"
+              >
+                <MessageCircle className="w-4 h-4" />
+                Chat on WhatsApp
+              </a>
+            )}
             <Link
               to="/feedback"
               className="w-full sm:w-auto flex items-center justify-center gap-2 border-2 border-white/50 text-white font-semibold px-6 py-3 rounded-xl hover:bg-white/10 transition"

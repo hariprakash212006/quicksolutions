@@ -1,7 +1,28 @@
 import React from 'react';
 import { Truck, Map, Clock, ShieldAlert } from 'lucide-react';
+import { useCMSQuery } from '../hooks/useStoreQueries';
 
 export const ShippingPolicy: React.FC = () => {
+  const { data: cms } = useCMSQuery();
+  const shippingConfig = cms?.shippingConfig;
+  const supportEmail = cms?.businessInfo?.email?.trim();
+  const supportPhone = cms?.businessInfo?.phone?.trim();
+
+  const renderShippingChargesText = () => {
+    if (!shippingConfig) {
+      return 'Shipping charges and free-delivery thresholds are calculated dynamically at checkout based on current store settings and item delivery configurations.';
+    }
+    if (shippingConfig.allProductsFreeShipping) {
+      return 'Standard shipping is currently free on all products across our catalog.';
+    }
+    const threshold = Number(shippingConfig.freeShippingThreshold ?? 0);
+    const defaultFee = Number(shippingConfig.defaultShippingFee ?? 0);
+    if (shippingConfig.enabled !== false && threshold > 0) {
+      return `Standard shipping is free on orders exceeding ₹${threshold.toLocaleString('en-IN')}. For orders below this amount, a standard shipping fee (₹${defaultFee.toLocaleString('en-IN')} or per-item delivery rate) will be calculated at checkout.`;
+    }
+    return `A standard shipping fee of ₹${defaultFee.toLocaleString('en-IN')} (or per-item delivery rate where applicable) is calculated at checkout.`;
+  };
+
   return (
     <div className="max-w-4xl mx-auto px-3.5 sm:px-4 pt-6 sm:pt-12 pb-24 sm:pb-12 space-y-6 sm:space-y-8">
       <div className="text-center space-y-3 sm:space-y-4">
@@ -39,9 +60,7 @@ export const ShippingPolicy: React.FC = () => {
             <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Truck className="w-5 h-5 text-brand-600" /> 3. Shipping Charges
             </h2>
-            <p>
-              Standard shipping is free on orders exceeding ₹2,000. For orders below this amount, a nominal shipping fee will be calculated at checkout based on the delivery destination.
-            </p>
+            <p>{renderShippingChargesText()}</p>
           </section>
 
           <section>
@@ -49,7 +68,11 @@ export const ShippingPolicy: React.FC = () => {
               <ShieldAlert className="w-5 h-5 text-brand-600" /> 4. Damages and Delays
             </h2>
             <p>
-              If your package arrives damaged, please refuse the delivery and contact our support team immediately. While we strive to meet all delivery timelines, unforeseeable circumstances like severe weather or logistical disruptions may cause slight delays.
+              If your package arrives damaged, please refuse the delivery and contact our support team immediately
+              {supportEmail || supportPhone
+                ? ` (${[supportPhone, supportEmail].filter(Boolean).join(' / ')})`
+                : ''}
+              . While we strive to meet all delivery timelines, unforeseeable circumstances like severe weather or logistical disruptions may cause slight delays.
             </p>
           </section>
         </div>

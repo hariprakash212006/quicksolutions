@@ -3,7 +3,6 @@ import { useSearchParams, useParams, useNavigate, Link } from 'react-router-dom'
 import { ProductCard } from '../components/product/ProductCard';
 import {
   Filter,
-  Search,
   RefreshCw,
   X,
   SlidersHorizontal,
@@ -14,7 +13,6 @@ import {
   Home as HomeIcon,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import axios from 'axios';
 import type { Product, Category } from '../types';
 import { extractImageUrl, getImageUrl } from '../utils/imageUrl';
 import {
@@ -22,20 +20,17 @@ import {
   getCategoryAncestors,
   getCategoryShopPath,
 } from '../utils/categoryTree';
-import { syncServerTime } from '../utils/dealUtils';
-
-/* ── Skeleton Card ── */
-const SkeletonCard: React.FC = () => (
-  <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800">
-    <div className="skeleton aspect-square" />
-    <div className="p-4 space-y-2">
-      <div className="skeleton h-3 rounded-full w-1/3" />
-      <div className="skeleton h-4 rounded-full w-4/5" />
-      <div className="skeleton h-4 rounded-full w-2/3" />
-      <div className="skeleton h-8 rounded-xl w-full mt-2" />
-    </div>
-  </div>
-);
+import {
+  useCategoriesTreeQuery,
+  useProductsPageQuery,
+  useProgressiveLoadingState,
+} from '../hooks/useStoreQueries';
+import {
+  ProductCardSkeleton,
+  SlowLoadingNotice,
+  StoreErrorState,
+  StoreEmptyState,
+} from '../components/common/StoreLoadingExperience';
 
 /* ── Recursive Sidebar Tree Item ── */
 interface SidebarTreeNodeProps {
@@ -265,11 +260,6 @@ export const Shop: React.FC = () => {
   const params = useParams<{ '*': string }>();
   const navigate = useNavigate();
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [categoriesLoading, setCategoriesLoading] = useState(true);
-  const [loading, setLoading] = useState(true);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
@@ -279,6 +269,7 @@ export const Shop: React.FC = () => {
   const minPrice = searchParams.get('minPrice') || '';
   const maxPrice = searchParams.get('maxPrice') || '';
   const featuredParam = searchParams.get('featured') || '';
+  const bestSellerParam = searchParams.get('bestSeller') || '';
   const sort = searchParams.get('sort') || 'newest';
 
   const pathSegments = useMemo(() => {
@@ -289,25 +280,9 @@ export const Shop: React.FC = () => {
       .filter(Boolean);
   }, [params]);
 
-  // Fetch active categories once cleanly
-  useEffect(() => {
-    let mounted = true;
-    setCategoriesLoading(true);
-    axios
-      .get('/api/categories')
-      .then((res) => {
-        if (mounted && res.data.success) {
-          setCategories(res.data.categories || []);
-        }
-      })
-      .catch(console.error)
-      .finally(() => {
-        if (mounted) setCategoriesLoading(false);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  const categoriesQuery = useCategoriesTreeQuery();
+  const categories = categoriesQuery.data?.categories ?? [];
+  const categoriesLoading = categoriesQuery.isPending && categories.length === 0;
 
   const categoryTree = useMemo(() => buildCategoryTree(categories, false), [categories]);
 
@@ -377,42 +352,88 @@ export const Shop: React.FC = () => {
     navigate(qs ? `${targetPath}?${qs}` : targetPath);
   };
 
+  const filterKey = useMemo(
+    () =>
+      JSON.stringify({
+        keyword,
+        activeCategorySlug,
+        brandParam,
+        minPrice,
+        maxPrice,
+        featuredParam,
+        bestSellerParam,
+        sort,
+      }),
+    [keyword, activeCategorySlug, brandParam, minPrice, maxPrice, featuredParam, bestSellerParam, sort]
+  );
+
+  const [pagesCache, setPagesCache] = useState<{
+    filterKey: string;
+    pages: Record<number, Product[]>;
+  }>({ filterKey, pages: {} });
+
   useEffect(() => {
     setPage(1);
-  }, [searchParams, activeCategorySlug]);
+    setPagesCache({ filterKey, pages: {} });
+  }, [filterKey]);
+
+  const productsQuery = useProductsPageQuery({
+    keyword: keyword || undefined,
+    category: activeCategorySlug || undefined,
+    brand: brandParam || undefined,
+    minPrice: minPrice || undefined,
+    maxPrice: maxPrice || undefined,
+    featured: featuredParam || undefined,
+    sort,
+    page,
+  });
 
   useEffect(() => {
-    const fetchProducts = async () => {
-      setLoading(true);
-      try {
-        const q = new URLSearchParams();
-        if (keyword) q.set('keyword', keyword);
-        if (activeCategorySlug) q.set('category', activeCategorySlug);
-        if (brandParam) q.set('brand', brandParam);
-        if (minPrice) q.set('minPrice', minPrice);
-        if (maxPrice) q.set('maxPrice', maxPrice);
-        if (featuredParam) q.set('featured', featuredParam);
-        if (sort) q.set('sort', sort);
-        q.set('page', String(page));
-        q.set('_t', String(Date.now()));
+    if (!productsQuery.data?.products) return;
+    setPagesCache((prev) => {
+      const basePages = prev.filterKey === filterKey ? prev.pages : {};
+      return {
+        filterKey,
+        pages: {
+          ...basePages,
+          [page]: productsQuery.data.products,
+        },
+      };
+    });
+  }, [productsQuery.data, filterKey, page]);
 
-        const res = await axios.get(`/api/products?${q.toString()}`);
-        if (res.data?.serverTime) syncServerTime(res.data.serverTime);
-        if (res.data.success) {
-          const totalCount =
-            res.data.total ?? res.data.pagination?.total ?? res.data.products?.length ?? 0;
-          if (page === 1) setProducts(res.data.products);
-          else setProducts((prev) => [...prev, ...res.data.products]);
-          setTotal(totalCount);
+  const products = useMemo(() => {
+    if (pagesCache.filterKey === filterKey) {
+      const orderedPages = Object.keys(pagesCache.pages)
+        .map(Number)
+        .sort((a, b) => a - b);
+      if (orderedPages.length > 0) {
+        const seen = new Set<string>();
+        const merged: Product[] = [];
+        for (const pNum of orderedPages) {
+          for (const item of pagesCache.pages[pNum] || []) {
+            if (!seen.has(item._id)) {
+              seen.add(item._id);
+              merged.push(item);
+            }
+          }
         }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
+        return merged;
       }
-    };
-    fetchProducts();
-  }, [searchParams, activeCategorySlug, page]);
+    }
+    return productsQuery.data?.products ?? [];
+  }, [pagesCache, filterKey, productsQuery.data]);
+
+  const total = productsQuery.data?.total ?? 0;
+  const loading = productsQuery.isPending || productsQuery.isFetching;
+
+  const productsState = useProgressiveLoadingState({
+    isPending: productsQuery.isPending,
+    isFetching: productsQuery.isFetching,
+    isError: productsQuery.isError,
+    hasData: products.length > 0 || productsQuery.isSuccess,
+    failureCount: productsQuery.failureCount,
+  });
 
   const updateFilter = (key: string, value: string) => {
     const np = new URLSearchParams(searchParams);
@@ -600,6 +621,9 @@ export const Shop: React.FC = () => {
                           src={getImageUrl(imgSrc)}
                           alt={cat.name}
                           loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
                           className="w-full h-full object-cover"
                         />
                       ) : (
@@ -806,57 +830,74 @@ export const Shop: React.FC = () => {
           </div>
 
           {/* Grid */}
-          {loading && page === 1 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
-              {[1, 2, 3, 4, 5, 6].map((i) => (
-                <SkeletonCard key={i} />
-              ))}
-            </div>
-          ) : products.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl p-16 text-center border border-slate-200 dark:border-slate-800 space-y-4">
-              <div className="w-16 h-16 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto">
-                <Search className="w-8 h-8 text-slate-300 dark:text-slate-600" />
+          {productsState.isActivelyLoading && page === 1 ? (
+            <div className="space-y-4" aria-busy="true">
+              <SlowLoadingNotice stage={productsState.stage} className="max-w-fit" />
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-5">
+                {[1, 2, 3, 4, 5, 6].map((i) => (
+                  <ProductCardSkeleton key={i} />
+                ))}
               </div>
-              <h3 className="text-base font-bold text-slate-800 dark:text-slate-200">
-                No Products Found
-              </h3>
-              <p className="text-xs text-slate-500">
-                {selectedCategory
-                  ? `No products currently listed under "${selectedCategory.name}". Try browsing parent categories or clearing filters.`
-                  : 'Try adjusting your filters or search keywords.'}
-              </p>
-              <button
-                onClick={clearAllFilters}
-                className="px-5 py-2.5 bg-brand-600 text-white text-xs font-semibold rounded-xl hover:bg-brand-500 transition"
-              >
-                View All Products
-              </button>
             </div>
+          ) : productsState.isFatalError && page === 1 ? (
+            <StoreErrorState
+              onRetry={() => {
+                categoriesQuery.refetch();
+                productsQuery.refetch();
+              }}
+              isRetrying={productsQuery.isFetching || categoriesQuery.isFetching}
+            />
+          ) : products.length === 0 ? (
+            <StoreEmptyState
+              title="No products found."
+              description={
+                selectedCategory
+                  ? `No products currently listed under "${selectedCategory.name}". Try browsing parent categories or clearing filters.`
+                  : 'Try adjusting your filters or search keywords.'
+              }
+              actionLabel="View All Products"
+              onAction={clearAllFilters}
+            />
           ) : (
             <>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-5">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.2 }}
+                className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-5"
+              >
                 {products.map((product, i) => (
                   <motion.div
                     key={product._id}
-                    initial={{ opacity: 0, y: 20 }}
+                    initial={{ opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: (i % 6) * 0.06, duration: 0.35 }}
+                    transition={{ delay: (i % 6) * 0.04, duration: 0.25 }}
                   >
                     <ProductCard product={product} />
                   </motion.div>
                 ))}
-              </div>
+              </motion.div>
 
               {/* Load More */}
               {products.length < total && (
-                <div className="text-center pt-4">
+                <div className="text-center pt-4 space-y-3">
+                  {productsQuery.isError && page > 1 && (
+                    <p className="text-xs font-semibold text-red-500">
+                      Unable to load more products right now.
+                    </p>
+                  )}
                   <button
-                    onClick={() => setPage((p) => p + 1)}
+                    onClick={() => {
+                      if (productsQuery.isError) productsQuery.refetch();
+                      else setPage((p) => p + 1);
+                    }}
                     disabled={loading}
                     className="px-8 py-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-sm rounded-xl hover:border-brand-500 hover:text-brand-600 dark:hover:text-brand-400 transition disabled:opacity-50"
                   >
                     {loading
                       ? 'Loading...'
+                      : productsQuery.isError
+                      ? 'Retry Loading More'
                       : `Load More (${total - products.length} remaining)`}
                   </button>
                 </div>

@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
-import { CreditCard, Truck, Tag } from 'lucide-react';
+import { CreditCard, Truck, Tag, XCircle } from 'lucide-react';
 import axios from 'axios';
 import { getImageUrl } from '../utils/imageUrl';
-
-declare global {
-  interface Window { Razorpay: any }
-}
+import { TestPaymentModal } from '../components/payment/TestPaymentModal';
+import {
+  openLiveRazorpayCheckout,
+  verifyMockRazorpayPayment,
+  type CreateRazorpayResponse,
+} from '../utils/razorpayFlow';
 
 type Pay = 'UPI' | 'Card' | 'NetBanking' | 'COD';
 
@@ -18,17 +20,6 @@ const INDIAN_STATES = [
   'Mizoram','Nagaland','Odisha','Punjab','Rajasthan','Sikkim','Tamil Nadu','Telangana','Tripura',
   'Uttar Pradesh','Uttarakhand','West Bengal','Puducherry','Chandigarh','Jammu and Kashmir','Ladakh',
 ];
-
-// Loads checkout.js once
-const loadRazorpay = () =>
-  new Promise<boolean>((resolve) => {
-    if (window.Razorpay) return resolve(true);
-    const s = document.createElement('script');
-    s.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    s.onload = () => resolve(true);
-    s.onerror = () => resolve(false);
-    document.body.appendChild(s);
-  });
 
 // FIX: only strip a 91/+91 prefix when the number is 12 digits (old code broke numbers starting with 91)
 const normalizePhone = (raw: string) => {
@@ -47,7 +38,7 @@ const Field: React.FC<{ label: string; className?: string; children: React.React
 );
 
 export const Checkout: React.FC = () => {
-  const { cart, subtotal, shipping, total, appliedCoupon, couponDiscount, applyCoupon, removeCoupon, clearCart, syncCartWithServer } = useCart();
+  const { cart, subtotal, shipping, total, appliedCoupon, couponDiscount, applyCoupon, removeCoupon, clearCart, syncCartWithServer, cartSyncNotice, clearCartSyncNotice } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -68,6 +59,12 @@ export const Checkout: React.FC = () => {
   const [couponError, setCouponError] = useState('');
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [pendingOrder, setPendingOrder] = useState<any | null>(null);
+  const [mockPaymentSession, setMockPaymentSession] = useState<{
+    order: any;
+    createData: CreateRazorpayResponse;
+  } | null>(null);
+  const [mockVerifying, setMockVerifying] = useState(false);
   const submitting = useRef(false); // hard guard against double-submit
 
   const [formData, setFormData] = useState({
@@ -151,56 +148,94 @@ export const Checkout: React.FC = () => {
   };
 
   const finish = (orderId: string) => {
+    setPendingOrder(null);
+    setMockPaymentSession(null);
     // FIX: navigate first, then clear; otherwise the "cart is empty" screen flashes
     navigate(`/order-success/${orderId}`, { replace: true });
     setTimeout(clearCart, 0);
   };
 
+  const saveAddressIfRequested = () => {
+    if (saveToAccount && user) {
+      axios.post('/api/addresses', {
+        label: 'Home',
+        fullName: formData.fullName.trim(),
+        phone: normalizePhone(formData.phone),
+        addressLine: formData.addressLine.trim(),
+        landmark: formData.landmark.trim(),
+        city: formData.city.trim(),
+        state: formData.state.trim(),
+        pincode: formData.pincode.trim(),
+        isDefault: savedAddresses.length === 0,
+      }).catch(() => {});
+    }
+  };
+
   const payOnline = async (order: any) => {
-    const ok = await loadRazorpay();
-    if (!ok) throw new Error('Could not load Razorpay. Check your connection and try again.');
-
-    const { data } = await axios.post('/api/payments/razorpay/create', { orderId: order._id });
-
-    await new Promise<void>((resolve, reject) => {
-      const rzp = new window.Razorpay({
-        key: data.keyId,
-        amount: data.amount, // paise, set by server
-        currency: data.currency,
-        name: 'QuickShop',
-        description: `Order ${order.orderNumber}`,
-        order_id: data.razorpayOrderId,
-        prefill: { name: formData.fullName.trim(), contact: normalizePhone(formData.phone), email: user?.email },
-        notes: { orderNumber: order.orderNumber },
-        theme: { color: '#0891b2' },
-        // Only show the method the customer picked
-        method: {
-          upi: formData.paymentMethod === 'UPI',
-          card: formData.paymentMethod === 'Card',
-          netbanking: formData.paymentMethod === 'NetBanking',
-          wallet: false,
-          emi: false,
-          paylater: false,
-        },
-        handler: async (resp: any) => {
-          try {
-            // Server verifies the HMAC signature - never trust the browser alone
-            await axios.post('/api/payments/razorpay/verify', {
-              orderId: order._id,
-              razorpay_order_id: resp.razorpay_order_id,
-              razorpay_payment_id: resp.razorpay_payment_id,
-              razorpay_signature: resp.razorpay_signature,
-            });
-            resolve();
-          } catch (e) { reject(e); }
-        },
-        modal: {
-          ondismiss: () => reject(new Error('Payment cancelled. Your order is saved - you can retry from My Orders.')),
-        },
-      });
-      rzp.on('payment.failed', (r: any) => reject(new Error(r.error?.description || 'Payment failed. Please try again.')));
-      rzp.open();
+    const { data } = await axios.post<CreateRazorpayResponse>('/api/payments/razorpay/create', {
+      orderId: order._id,
     });
+
+    if (data.isMock || data.razorpayOrderId?.startsWith('order_mock_')) {
+      setMockPaymentSession({ order, createData: data });
+      return 'pending_mock' as const;
+    }
+
+    await openLiveRazorpayCheckout({
+      orderId: order._id,
+      createData: data,
+      paymentMethod: formData.paymentMethod,
+      prefill: {
+        name: formData.fullName.trim(),
+        contact: normalizePhone(formData.phone),
+        email: user?.email,
+      },
+    });
+    return 'paid' as const;
+  };
+
+  const handleConfirmMockPayment = async () => {
+    if (!mockPaymentSession) return;
+    setMockVerifying(true);
+    setFormError('');
+    try {
+      await verifyMockRazorpayPayment(
+        mockPaymentSession.order._id,
+        mockPaymentSession.createData.razorpayOrderId
+      );
+      saveAddressIfRequested();
+      finish(mockPaymentSession.order._id);
+    } catch (e: any) {
+      setFormError(e.response?.data?.message || e.message || 'Payment verification failed');
+      setMockPaymentSession(null);
+    } finally {
+      setMockVerifying(false);
+    }
+  };
+
+  const handleDismissMockPayment = () => {
+    setMockPaymentSession(null);
+    setFormError(
+      'Payment was cancelled. Your order is saved as Payment Pending — you can retry payment below or anytime from My Orders.'
+    );
+  };
+
+  const handleCancelPendingOrder = async () => {
+    if (!pendingOrder) return;
+    setLoading(true);
+    setFormError('');
+    try {
+      await axios.post('/api/payments/razorpay/cancel', {
+        orderId: pendingOrder._id,
+        reason: 'Customer cancelled pending online order from checkout',
+      });
+      setPendingOrder(null);
+      setMockPaymentSession(null);
+    } catch (e: any) {
+      setFormError(e.response?.data?.message || 'Failed to cancel pending order');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
@@ -215,41 +250,37 @@ export const Checkout: React.FC = () => {
     submitting.current = true;
     setLoading(true);
     try {
-      // Server recalculates every price; expectedItemsPrice detects expired deal changes while on checkout
-      const res = await axios.post('/api/orders', {
-        orderItems: cart.map((i) => ({ product: i.product._id, quantity: i.quantity })),
-        shippingAddress: {
-          fullName: formData.fullName.trim(),
-          phone: normalizePhone(formData.phone),
-          addressLine: formData.addressLine.trim(),
-          landmark: formData.landmark.trim(),
-          city: formData.city.trim(),
-          state: formData.state.trim(),
-          pincode: formData.pincode.trim(),
-        },
-        paymentMethod: formData.paymentMethod,
-        couponCode: appliedCoupon || undefined,
-        expectedItemsPrice: subtotal,
-      });
-      const order = res.data.order;
-
-      if (formData.paymentMethod !== 'COD') await payOnline(order);
-
-      // Auto-save new address to account if requested by customer
-      if (saveToAccount && user) {
-        axios.post('/api/addresses', {
-          label: 'Home',
-          fullName: formData.fullName.trim(),
-          phone: normalizePhone(formData.phone),
-          addressLine: formData.addressLine.trim(),
-          landmark: formData.landmark.trim(),
-          city: formData.city.trim(),
-          state: formData.state.trim(),
-          pincode: formData.pincode.trim(),
-          isDefault: savedAddresses.length === 0,
-        }).catch(() => {});
+      // Reuse already-created Payment Pending order when retrying on checkout
+      let order = pendingOrder;
+      if (!order) {
+        // Server recalculates every price; expectedItemsPrice detects expired deal changes while on checkout
+        const res = await axios.post('/api/orders', {
+          orderItems: cart.map((i) => ({ product: i.product._id, quantity: i.quantity })),
+          shippingAddress: {
+            fullName: formData.fullName.trim(),
+            phone: normalizePhone(formData.phone),
+            addressLine: formData.addressLine.trim(),
+            landmark: formData.landmark.trim(),
+            city: formData.city.trim(),
+            state: formData.state.trim(),
+            pincode: formData.pincode.trim(),
+          },
+          paymentMethod: formData.paymentMethod,
+          couponCode: appliedCoupon || undefined,
+          expectedItemsPrice: subtotal,
+        });
+        order = res.data.order;
+        if (formData.paymentMethod !== 'COD') {
+          setPendingOrder(order);
+        }
       }
 
+      if (formData.paymentMethod !== 'COD') {
+        const outcome = await payOnline(order);
+        if (outcome === 'pending_mock') return;
+      }
+
+      saveAddressIfRequested();
       finish(order._id);
     } catch (e: any) {
       if (e.response?.status === 409) {
@@ -287,6 +318,22 @@ export const Checkout: React.FC = () => {
         <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">Checkout & delivery details</h1>
         <p className="text-xs text-slate-500 mt-0.5">Payments are processed securely by Razorpay</p>
       </div>
+
+      {cartSyncNotice && (
+        <div
+          role="status"
+          className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex items-center justify-between gap-3 text-xs font-semibold text-amber-800 dark:text-amber-200"
+        >
+          <span>{cartSyncNotice}</span>
+          <button
+            type="button"
+            onClick={clearCartSyncNotice}
+            className="text-amber-700 dark:text-amber-300 underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <form onSubmit={handleSubmitOrder} className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8" noValidate>
         <div className="lg:col-span-2 space-y-6">
@@ -483,13 +530,59 @@ export const Checkout: React.FC = () => {
 
             {formError && <p role="alert" className="text-xs text-red-500 font-semibold">{formError}</p>}
 
+            {pendingOrder && formData.paymentMethod !== 'COD' && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2 text-xs">
+                <p className="font-bold text-amber-800 dark:text-amber-300">
+                  Order #{pendingOrder.orderNumber} is awaiting payment
+                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelPendingOrder}
+                    disabled={loading}
+                    className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-bold hover:underline"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> Cancel Pending Order
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/account?tab=orders')}
+                    className="text-brand-600 dark:text-brand-400 font-bold hover:underline"
+                  >
+                    Go to My Orders →
+                  </button>
+                </div>
+              </div>
+            )}
+
             <button type="submit" disabled={loading}
               className="w-full bg-gradient-to-r from-brand-600 to-cyan-600 text-white font-bold py-3.5 rounded-xl shadow-lg hover:from-brand-500 hover:to-cyan-500 transition active:scale-95 disabled:opacity-60">
-              {loading ? 'Processing…' : formData.paymentMethod === 'COD' ? `Place order (₹${total.toLocaleString('en-IN')})` : `Pay ₹${total.toLocaleString('en-IN')}`}
+              {loading
+                ? 'Processing…'
+                : pendingOrder && formData.paymentMethod !== 'COD'
+                  ? `Retry Payment (₹${(pendingOrder.totalPrice ?? total).toLocaleString('en-IN')})`
+                  : formData.paymentMethod === 'COD'
+                    ? `Place order (₹${total.toLocaleString('en-IN')})`
+                    : `Pay ₹${total.toLocaleString('en-IN')}`}
             </button>
           </div>
         </div>
       </form>
+
+      <TestPaymentModal
+        isOpen={Boolean(mockPaymentSession)}
+        orderNumber={mockPaymentSession?.createData.orderNumber || ''}
+        razorpayOrderId={mockPaymentSession?.createData.razorpayOrderId || ''}
+        amountRupees={
+          mockPaymentSession
+            ? Math.round(mockPaymentSession.createData.amount / 100)
+            : total
+        }
+        paymentMethod={formData.paymentMethod}
+        loading={mockVerifying}
+        onConfirmSuccess={handleConfirmMockPayment}
+        onDismiss={handleDismissMockPayment}
+      />
     </div>
   );
 };

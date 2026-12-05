@@ -189,6 +189,10 @@ const validateImageInput = (image: unknown): { url: string; publicId: string } =
  * Returns active categories sorted by sortOrder, name.
  */
 export const getCategories = asyncHandler(async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
   const raw = await Category.find({
     $or: [{ active: true }, { active: { $exists: false }, status: 'active' }],
   })
@@ -204,6 +208,10 @@ export const getCategories = asyncHandler(async (_req: Request, res: Response) =
  * Returns active categories nested as a hierarchy tree.
  */
 export const getCategoryTree = asyncHandler(async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
   const raw = await Category.find({
     $or: [{ active: true }, { active: { $exists: false }, status: 'active' }],
   })

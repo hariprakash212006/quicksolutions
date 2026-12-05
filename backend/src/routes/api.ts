@@ -70,6 +70,7 @@ import {
 import {
   createRazorpayOrder,
   verifyRazorpayPayment,
+  cancelRazorpayPayment,
 } from '../controllers/paymentController';
 import { protect } from '../middleware/auth';
 import { requireRole } from '../middleware/roleMiddleware';
@@ -221,6 +222,7 @@ router.get('/orders/:id/invoice', protect, downloadInvoice);
 
 router.post('/payments/razorpay/create', protect, paymentLimiter, createRazorpayOrder);
 router.post('/payments/razorpay/verify', protect, paymentLimiter, verifyRazorpayPayment);
+router.post('/payments/razorpay/cancel', protect, paymentLimiter, cancelRazorpayPayment);
 
 // ── CMS Public ────────────────────────────────────────────────────────────────
 

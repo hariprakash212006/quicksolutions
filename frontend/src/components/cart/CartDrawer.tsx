@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { getImageUrl } from '../../utils/imageUrl';
 
 export const CartDrawer: React.FC = () => {
-  const { cart, isCartOpen, setIsCartOpen, removeFromCart, updateQuantity, subtotal, total, shipping, shippingConfig } = useCart();
+  const { cart, isCartOpen, setIsCartOpen, removeFromCart, updateQuantity, subtotal, total, shipping, shippingConfig, cartSyncNotice, clearCartSyncNotice } = useCart();
   const navigate = useNavigate();
 
   const isAllFree = shippingConfig?.allProductsFreeShipping ?? false;
@@ -82,6 +82,21 @@ export const CartDrawer: React.FC = () => {
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Cart Sync Notice */}
+            {cartSyncNotice && (
+              <div className="mx-4 mt-3 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                <span>{cartSyncNotice}</span>
+                <button
+                  type="button"
+                  onClick={clearCartSyncNotice}
+                  className="text-amber-600 dark:text-amber-400 hover:underline shrink-0"
+                  aria-label="Dismiss notice"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
 

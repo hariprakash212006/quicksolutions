@@ -1,20 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ShieldCheck, Phone, Mail, MapPin, MessageCircle, CreditCard, ExternalLink, Tv2, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Phone, Mail, MapPin, MessageCircle, CreditCard, ExternalLink, Tv2, ArrowRight, Clock, Globe } from 'lucide-react';
 import axios from 'axios';
+import { useCMSQuery, useCategoriesTreeQuery } from '../../hooks/useStoreQueries';
 
 export const Footer: React.FC = () => {
-  const [cms, setCms] = useState<any>(null);
+  const { data: cms, isPending: cmsPending } = useCMSQuery();
+  const { data: categoriesData, isPending: categoriesLoading } = useCategoriesTreeQuery();
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
-
-  useEffect(() => {
-    axios.get('/api/cms').then((res) => {
-      if (res.data.success) setCms(res.data.cms);
-    }).catch(console.error);
-  }, []);
-
   const [loading, setLoading] = useState(false);
+
+  const footerCategories = (categoriesData?.tree || []).slice(0, 6);
+  const businessInfo = cms?.businessInfo;
+  const businessName = businessInfo?.name?.trim() || 'Quick Solutions';
+  const businessDomain = businessInfo?.domain?.trim() || '';
+  const phone = businessInfo?.phone?.trim() || '';
+  const whatsappDigits = (businessInfo?.whatsapp || businessInfo?.phone || '').replace(/\D/g, '');
+  const supportEmail = businessInfo?.email?.trim() || '';
+  const address = businessInfo?.address?.trim() || '';
+  const businessHours = businessInfo?.businessHours?.trim() || '';
+  const mapEmbedUrl = businessInfo?.mapEmbedUrl?.trim() || '';
+  const social = businessInfo?.socialLinks || {};
   
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,65 +94,117 @@ export const Footer: React.FC = () => {
               QS
             </div>
             <div className="flex flex-col">
-                <span className="font-black text-xl tracking-tight text-white leading-none mb-1">QUICK SOLUTIONS</span>
+                <span className="font-black text-xl tracking-tight text-white leading-none mb-1">{businessName.toUpperCase()}</span>
                 <span className="text-[10px] font-bold tracking-[0.25em] text-brand-400 uppercase leading-none">SECURITY • SOLAR • RO</span>
             </div>
           </div>
-          <p className="text-sm text-slate-400 leading-relaxed font-medium pr-4">
-            {cms?.businessInfo?.footerText || 'Your trusted provider of 5MP Smart CCTV surveillance, solar panel systems, DVR/NVR recorders, 14-stage RO water purifiers, and professional doorstep installation services in India.'}
-          </p>
+          {cmsPending && !cms ? (
+            <div className="space-y-2 pr-4" aria-hidden="true">
+              <div className="h-3.5 w-full rounded-full bg-slate-800/80 animate-pulse" />
+              <div className="h-3.5 w-5/6 rounded-full bg-slate-800/80 animate-pulse" />
+              <div className="h-3.5 w-2/3 rounded-full bg-slate-800/80 animate-pulse" />
+            </div>
+          ) : businessInfo?.footerText ? (
+            <p className="text-sm text-slate-400 leading-relaxed font-medium pr-4">
+              {businessInfo.footerText}
+            </p>
+          ) : null}
           <div className="flex items-center gap-3 text-emerald-400 text-xs font-bold bg-slate-900 p-3 rounded-xl border border-slate-800">
             <ShieldCheck className="w-5 h-5 shrink-0" />
             <span>Authorized Dealer of CP Plus, Hikvision, Waaree & Tata Solar</span>
           </div>
           {/* Social Links */}
           <div className="flex items-center gap-3 pt-2">
-            <a
-              href={`https://wa.me/${cms?.businessInfo?.phone?.replace(/\D/g, '') || '919876543210'}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="p-2.5 bg-slate-900 hover:bg-emerald-600 border border-slate-800 hover:border-emerald-500 text-slate-400 hover:text-white rounded-xl transition-all hover:scale-110"
-              title="WhatsApp"
-            >
-              <MessageCircle className="w-5 h-5" />
-            </a>
-            <a
-              href="#"
-              className="p-2.5 bg-slate-900 hover:bg-pink-600 border border-slate-800 hover:border-pink-500 text-slate-400 hover:text-white rounded-xl transition-all hover:scale-110"
-              title="Instagram"
-            >
-              <ExternalLink className="w-5 h-5" />
-            </a>
-            <a
-              href="#"
-              className="p-2.5 bg-slate-900 hover:bg-red-600 border border-slate-800 hover:border-red-500 text-slate-400 hover:text-white rounded-xl transition-all hover:scale-110"
-              title="YouTube"
-            >
-              <Tv2 className="w-5 h-5" />
-            </a>
+            {whatsappDigits && (
+              <a
+                href={`https://wa.me/${whatsappDigits}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-2.5 bg-slate-900 hover:bg-emerald-600 border border-slate-800 hover:border-emerald-500 text-slate-400 hover:text-white rounded-xl transition-all hover:scale-110"
+                title="WhatsApp"
+                aria-label="WhatsApp"
+              >
+                <MessageCircle className="w-5 h-5" />
+              </a>
+            )}
+            {social.instagram && (
+              <a
+                href={social.instagram}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-2.5 bg-slate-900 hover:bg-pink-600 border border-slate-800 hover:border-pink-500 text-slate-400 hover:text-white rounded-xl transition-all hover:scale-110"
+                title="Instagram"
+                aria-label="Instagram"
+              >
+                <ExternalLink className="w-5 h-5" />
+              </a>
+            )}
+            {social.youtube && (
+              <a
+                href={social.youtube}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-2.5 bg-slate-900 hover:bg-red-600 border border-slate-800 hover:border-red-500 text-slate-400 hover:text-white rounded-xl transition-all hover:scale-110"
+                title="YouTube"
+                aria-label="YouTube"
+              >
+                <Tv2 className="w-5 h-5" />
+              </a>
+            )}
+            {social.facebook && (
+              <a
+                href={social.facebook}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-2.5 bg-slate-900 hover:bg-blue-600 border border-slate-800 hover:border-blue-500 text-slate-400 hover:text-white rounded-xl transition-all hover:scale-110"
+                title="Facebook"
+                aria-label="Facebook"
+              >
+                <Globe className="w-5 h-5" />
+              </a>
+            )}
+            {social.twitter && (
+              <a
+                href={social.twitter}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-2.5 bg-slate-900 hover:bg-sky-600 border border-slate-800 hover:border-sky-500 text-slate-400 hover:text-white rounded-xl transition-all hover:scale-110"
+                title="X / Twitter"
+                aria-label="X / Twitter"
+              >
+                <ExternalLink className="w-5 h-5" />
+              </a>
+            )}
           </div>
         </div>
 
         {/* Categories */}
         <div className="space-y-6 lg:pl-8">
           <h4 className="text-white font-bold uppercase tracking-widest text-xs">Categories</h4>
-          <ul className="space-y-3.5 text-sm font-medium">
-            {[
-              ['/shop?category=cctv-security', 'CCTV Security Cameras'],
-              ['/shop?category=dvr-nvr-systems', 'DVR / NVR Recorders'],
-              ['/shop?category=solar-panels', 'Solar Panels & Systems'],
-              ['/shop?category=water-purifiers-ro', 'RO Water Purifiers & Filters'],
-              ['/shop?category=accessories', 'Surveillance & Solar Accessories'],
-              ['/shop?category=installation-services', 'Doorstep Installation & AMC'],
-            ].map(([to, label]) => (
-              <li key={to}>
-                <Link to={to} className="hover:text-brand-400 transition-colors flex items-center gap-2 group">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-700 group-hover:bg-brand-500 group-hover:scale-150 transition-all shrink-0" />
-                  {label}
-                </Link>
-              </li>
-            ))}
-          </ul>
+          {categoriesLoading && footerCategories.length === 0 ? (
+            <div className="space-y-3" aria-hidden="true">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-4 w-40 rounded-full bg-slate-800/80 animate-pulse" />
+              ))}
+            </div>
+          ) : footerCategories.length > 0 ? (
+            <ul className="space-y-3.5 text-sm font-medium">
+              {footerCategories.map((cat) => (
+                <li key={cat._id}>
+                  <Link to={`/shop/${cat.slug}`} className="hover:text-brand-400 transition-colors flex items-center gap-2 group">
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-700 group-hover:bg-brand-500 group-hover:scale-150 transition-all shrink-0" />
+                    {cat.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-slate-500">
+              <Link to="/shop" className="hover:text-brand-400 transition-colors">
+                Browse Full Catalog &rarr;
+              </Link>
+            </p>
+          )}
         </div>
 
         {/* Customer Support */}
@@ -156,7 +215,7 @@ export const Footer: React.FC = () => {
               ['/account', 'My Account & Orders'],
               ['/faq', 'Frequently Asked Questions'],
                 ['/feedback', 'Customer Feedback'],
-              ['/about', 'About Quick Solutions For U'],
+              ['/about', `About ${businessName}`],
               ['/terms-conditions', 'Warranty & Return Policy'],
             ].map(([to, label]) => (
               <li key={to}>
@@ -172,24 +231,44 @@ export const Footer: React.FC = () => {
         {/* Contact Info */}
         <div className="space-y-6">
           <h4 className="text-white font-bold uppercase tracking-widest text-xs">Contact Us</h4>
-          <div className="space-y-4 text-sm font-medium">
-            <div className="flex items-start gap-3 bg-slate-900/50 p-3 rounded-xl border border-slate-800/50">
-              <MapPin className="w-5 h-5 text-brand-400 shrink-0" />
-              <span className="leading-snug">{cms?.businessInfo?.address || 'Plot 42, Tech Park, Main Ring Road, New Delhi 110001'}</span>
+          {cmsPending && !cms ? (
+            <div className="space-y-3" aria-hidden="true">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-12 rounded-xl bg-slate-900/70 animate-pulse border border-slate-800/50" />
+              ))}
             </div>
-            <div className="flex items-center gap-3 bg-slate-900/50 p-3 rounded-xl border border-slate-800/50">
-              <Phone className="w-5 h-5 text-brand-400 shrink-0" />
-              <a href={`tel:${cms?.businessInfo?.phone}`} className="hover:text-white transition-colors">
-                {cms?.businessInfo?.phone || '+91 98765 43210'}
-              </a>
+          ) : (
+            <div className="space-y-4 text-sm font-medium">
+              {address && (
+                <div className="flex items-start gap-3 bg-slate-900/50 p-3 rounded-xl border border-slate-800/50">
+                  <MapPin className="w-5 h-5 text-brand-400 shrink-0" />
+                  <span className="leading-snug">{address}</span>
+                </div>
+              )}
+              {phone && (
+                <div className="flex items-center gap-3 bg-slate-900/50 p-3 rounded-xl border border-slate-800/50">
+                  <Phone className="w-5 h-5 text-brand-400 shrink-0" />
+                  <a href={`tel:${phone}`} className="hover:text-white transition-colors">
+                    {phone}
+                  </a>
+                </div>
+              )}
+              {supportEmail && (
+                <div className="flex items-center gap-3 bg-slate-900/50 p-3 rounded-xl border border-slate-800/50">
+                  <Mail className="w-5 h-5 text-brand-400 shrink-0" />
+                  <a href={`mailto:${supportEmail}`} className="hover:text-white transition-colors">
+                    {supportEmail}
+                  </a>
+                </div>
+              )}
+              {businessHours && (
+                <div className="flex items-center gap-3 bg-slate-900/50 p-3 rounded-xl border border-slate-800/50">
+                  <Clock className="w-5 h-5 text-brand-400 shrink-0" />
+                  <span>{businessHours}</span>
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-3 bg-slate-900/50 p-3 rounded-xl border border-slate-800/50">
-              <Mail className="w-5 h-5 text-brand-400 shrink-0" />
-              <a href={`mailto:${cms?.businessInfo?.email}`} className="hover:text-white transition-colors">
-                {cms?.businessInfo?.email || 'support@quicksolutionsforu.in'}
-              </a>
-            </div>
-          </div>
+          )}
 
           {/* Payment Icons */}
           <div className="pt-2">
@@ -207,18 +286,21 @@ export const Footer: React.FC = () => {
           </div>
 
           {/* Map */}
-          <div className="pt-4">
-            <iframe 
-              src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3935.1613487583536!2d77.68465577483896!3d9.494692190586417!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3b06dd1b3ebde03b%3A0xf45058f84b7b03f3!2sQUICK%20SOLUTIONS!5e0!3m2!1sen!2sin!4v1791686901663!5m2!1sen!2sin" 
-              width="100%" 
-              height="160" 
-              style={{ border: 0 }} 
-              allowFullScreen={true} 
-              loading="lazy" 
-              referrerPolicy="strict-origin-when-cross-origin"
-              className="rounded-xl shadow-sm border border-slate-800 opacity-80 hover:opacity-100 transition-opacity"
-            ></iframe>
-          </div>
+          {mapEmbedUrl && (
+            <div className="pt-4">
+              <iframe
+                src={mapEmbedUrl}
+                title={`${businessName} Location Map`}
+                width="100%"
+                height="160"
+                style={{ border: 0 }}
+                allowFullScreen={true}
+                loading="lazy"
+                referrerPolicy="strict-origin-when-cross-origin"
+                className="rounded-xl shadow-sm border border-slate-800 opacity-80 hover:opacity-100 transition-opacity"
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -226,8 +308,8 @@ export const Footer: React.FC = () => {
       <div className="bg-slateCustom-950 border-t border-slate-900/50">
           <div className="max-w-7xl mx-auto px-4 py-6 flex flex-col md:flex-row items-center justify-between text-xs text-slate-500 gap-4 font-medium text-center md:text-left">
             <p>
-              © {new Date().getFullYear()} Quick Solutions For U (quicksolutionsforu.in). All rights reserved.{' '}
-              {cms?.businessInfo?.gstin && <span className="block sm:inline sm:ml-2 sm:pl-2 sm:border-l sm:border-slate-700">GSTIN: {cms.businessInfo.gstin}</span>}
+              © {new Date().getFullYear()} {businessName}{businessDomain ? ` (${businessDomain})` : ''}. All rights reserved.{' '}
+              {businessInfo?.gstin && <span className="block sm:inline sm:ml-2 sm:pl-2 sm:border-l sm:border-slate-700">GSTIN: {businessInfo.gstin}</span>}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
               <Link to="/privacy-policy" className="hover:text-slate-300 transition-colors">Privacy Policy</Link>

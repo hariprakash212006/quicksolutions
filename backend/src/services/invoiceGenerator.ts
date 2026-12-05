@@ -1,9 +1,30 @@
 import PDFDocument from 'pdfkit';
 import { IOrder } from '../models/Order';
 
-export const generateInvoicePDF = (order: IOrder): Promise<Buffer> => {
+export interface InvoiceBusinessInfo {
+  name?: string;
+  domain?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  gstin?: string;
+  legalJurisdiction?: string;
+}
+
+export const generateInvoicePDF = (
+  order: IOrder,
+  businessInfo?: InvoiceBusinessInfo
+): Promise<Buffer> => {
   return new Promise((resolve, reject) => {
     try {
+      const sellerName = businessInfo?.name || 'Quick Solutions';
+      const sellerDomain = businessInfo?.domain || '';
+      const sellerPhone = businessInfo?.phone || '';
+      const sellerEmail = businessInfo?.email || '';
+      const sellerAddress = businessInfo?.address || '';
+      const sellerGstin = businessInfo?.gstin || '';
+      const headerContactParts = [sellerDomain, sellerPhone ? `Support: ${sellerPhone}` : '', sellerEmail].filter(Boolean);
+
       const doc = new PDFDocument({ size: 'A4', margin: 36 });
       const buffers: Buffer[] = [];
 
@@ -28,9 +49,11 @@ export const generateInvoicePDF = (order: IOrder): Promise<Buffer> => {
       doc.rect(36, 105, 523, 3).fill(brandAccent); // Accent underline
 
       // Company Branding
-      doc.fontSize(18).fillColor('#FFFFFF').font('Helvetica-Bold').text('QUICK SOLUTIONS FOR U', 52, 48);
+      doc.fontSize(18).fillColor('#FFFFFF').font('Helvetica-Bold').text(sellerName.toUpperCase(), 52, 48);
       doc.fontSize(8).fillColor('#94A3B8').font('Helvetica').text('AUTHORIZED SURVEILLANCE SYSTEMS & WATER PURIFIERS', 52, 70);
-      doc.fontSize(7.5).fillColor('#CBD5E1').text('quicksolutionsforu.in | Support: +91 98765 43210 | support@quicksolutionsforu.in', 52, 82);
+      if (headerContactParts.length > 0) {
+        doc.fontSize(7.5).fillColor('#CBD5E1').text(headerContactParts.join(' | '), 52, 82);
+      }
 
       // Tax Invoice Badge
       doc.fontSize(13).fillColor('#38BDF8').font('Helvetica-Bold').text('TAX INVOICE', 370, 48, { align: 'right', width: 175 });
@@ -43,7 +66,7 @@ export const generateInvoicePDF = (order: IOrder): Promise<Buffer> => {
       doc.rect(36, metaY, 523, 20).fillAndStroke(surfaceLight, subtleBorder);
       doc.fontSize(7.5).font('Helvetica-Bold').fillColor(brandDark);
       doc.text(`Order ID: #${order.orderNumber}`, 48, metaY + 6);
-      doc.text(`Place of Supply: ${order.shippingAddress?.state || 'Delhi'}`, 180, metaY + 6);
+      doc.text(`Place of Supply: ${order.shippingAddress?.state || 'India'}`, 180, metaY + 6);
       doc.text(`Payment: ${order.paymentMethod || 'Online'}`, 330, metaY + 6);
       const isPaid = order.paymentInfo?.status === 'Paid' || order.orderStatus === 'Delivered';
       doc.fillColor(isPaid ? successColor : '#D97706').text(`Status: ${isPaid ? 'PAID' : (order.paymentInfo?.status || 'CONFIRMED')}`, 450, metaY + 6, { align: 'right', width: 95 });
@@ -57,11 +80,17 @@ export const generateInvoicePDF = (order: IOrder): Promise<Buffer> => {
       doc.rect(36, cardsY, cardW, cardH).fillAndStroke('#FFFFFF', cardBorder);
       doc.rect(36, cardsY, cardW, 18).fill(surfaceLight);
       doc.fontSize(8).font('Helvetica-Bold').fillColor(brandAccent).text('SOLD BY (SELLER / CONSIGNOR)', 46, cardsY + 5);
-      doc.fontSize(8.5).font('Helvetica-Bold').fillColor(textPrimary).text('Quick Solutions For U', 46, cardsY + 24);
+      doc.fontSize(8.5).font('Helvetica-Bold').fillColor(textPrimary).text(sellerName, 46, cardsY + 24);
       doc.fontSize(7.5).font('Helvetica').fillColor(textMuted);
-      doc.text('Plot 42, Tech Park, Main Ring Road, New Delhi 110001', 46, cardsY + 36, { width: cardW - 20 });
-      doc.text('GSTIN: 07AAAAA0000A1Z5   |   PAN: AAAAA0000A', 46, cardsY + 48);
-      doc.text('Email: support@quicksolutionsforu.in   |   State: 07 - Delhi', 46, cardsY + 60);
+      if (sellerAddress) {
+        doc.text(sellerAddress, 46, cardsY + 36, { width: cardW - 20 });
+      }
+      if (sellerGstin) {
+        doc.text(`GSTIN: ${sellerGstin}`, 46, cardsY + 56);
+      }
+      if (sellerEmail) {
+        doc.text(`Email: ${sellerEmail}`, 46, cardsY + 68);
+      }
 
       // Right Card: Buyer
       const rightCardX = 304;
@@ -151,7 +180,7 @@ export const generateInvoicePDF = (order: IOrder): Promise<Buffer> => {
       // Digitally Verified Stamp Box
       doc.rect(48, currentY + 76, leftNoteW - 24, 42).fillAndStroke('#FFFFFF', subtleBorder);
       doc.fontSize(7.5).font('Helvetica-Bold').fillColor(successColor).text('✓ DIGITALLY VERIFIED TAX INVOICE', 56, currentY + 84);
-      doc.fontSize(6.5).font('Helvetica').fillColor(textMuted).text('This is a computer-generated tax document authorized by Quick Solutions For U. Valid without physical signature.', 56, currentY + 96, { width: leftNoteW - 40 });
+      doc.fontSize(6.5).font('Helvetica').fillColor(textMuted).text(`This is a computer-generated tax document authorized by ${sellerName}. Valid without physical signature.`, 56, currentY + 96, { width: leftNoteW - 40 });
 
       // Right Column: Calculation Breakdown
       const subtotal = order.itemsPrice ?? items.reduce((sum, it) => sum + (it.price * it.quantity), 0);
@@ -185,8 +214,16 @@ export const generateInvoicePDF = (order: IOrder): Promise<Buffer> => {
       // 7. FOOTER CONTACT STRIP
       const footerY = 750;
       doc.rect(36, footerY, 523, 38).fillAndStroke(brandDark, brandDark);
-      doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#FFFFFF').text('Thank You for Trusting Quick Solutions For U!', 36, footerY + 10, { align: 'center', width: 523 });
-      doc.fontSize(7).font('Helvetica').fillColor('#94A3B8').text('For installation, customer support, or warranty claims, contact us at +91 98765 43210 or support@quicksolutionsforu.in', 36, footerY + 22, { align: 'center', width: 523 });
+      doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#FFFFFF').text(`Thank You for Trusting ${sellerName}!`, 36, footerY + 10, { align: 'center', width: 523 });
+      const footerContactLine = [sellerPhone, sellerEmail].filter(Boolean).join(' or ');
+      doc.fontSize(7).font('Helvetica').fillColor('#94A3B8').text(
+        footerContactLine
+          ? `For installation, customer support, or warranty claims, contact us at ${footerContactLine}`
+          : 'Thank you for your business!',
+        36,
+        footerY + 22,
+        { align: 'center', width: 523 }
+      );
 
       doc.end();
     } catch (err) {
