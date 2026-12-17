@@ -307,10 +307,23 @@ export const Footer: React.FC = () => {
       {/* Bottom Bar */}
       <div className="bg-slateCustom-950 border-t border-slate-900/50">
           <div className="max-w-7xl mx-auto px-4 py-6 flex flex-col md:flex-row items-center justify-between text-xs text-slate-500 gap-4 font-medium text-center md:text-left">
-            <p>
-              © {new Date().getFullYear()} {businessName}{businessDomain ? ` (${businessDomain})` : ''}. All rights reserved.{' '}
-              {businessInfo?.gstin && <span className="block sm:inline sm:ml-2 sm:pl-2 sm:border-l sm:border-slate-700">GSTIN: {businessInfo.gstin}</span>}
-            </p>
+            <div className="space-y-1">
+              <p>
+                © {new Date().getFullYear()} {businessName}{businessDomain ? ` (${businessDomain})` : ''}. All rights reserved.{' '}
+                {businessInfo?.gstin && <span className="block sm:inline sm:ml-2 sm:pl-2 sm:border-l sm:border-slate-700">GSTIN: {businessInfo.gstin}</span>}
+              </p>
+              <p className="text-slate-500">
+                Designed &amp; Developed by{' '}
+                <a
+                  href="https://my-portfolio-blond-omega-61.vercel.app/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-slate-300 hover:text-brand-400 font-semibold transition-colors underline decoration-slate-700 underline-offset-4 hover:decoration-brand-400"
+                >
+                  Hari Prakash P
+                </a>
+              </p>
+            </div>
             <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
               <Link to="/privacy-policy" className="hover:text-slate-300 transition-colors">Privacy Policy</Link>
               <Link to="/terms-conditions" className="hover:text-slate-300 transition-colors">Terms & Conditions</Link>

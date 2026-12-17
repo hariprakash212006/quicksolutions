@@ -43,8 +43,10 @@ const DealSyncBridge: React.FC = () => {
 };
 
 export function App() {
+  const googleClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+
   return (
-    <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID || '1013400030560-63k32pve6lsh27g68j0r1d5k9n0a4dcb.apps.googleusercontent.com'}>
+    <GoogleOAuthProvider clientId={googleClientId}>
       <QueryClientProvider client={queryClient}>
       <MotionConfig reducedMotion="user">
       <HelmetProvider>

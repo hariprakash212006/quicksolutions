@@ -20,6 +20,9 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// Render runs behind a reverse proxy; required for accurate client IP rate limiting
+app.set('trust proxy', 1);
+
 // ── Security Headers & Protection ─────────────────────────────────────────────
 app.use(
   helmet({
@@ -86,18 +89,28 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 app.use(mongoSanitize());
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:3000').split(',').map((o) => o.trim());
+const normalizeOrigin = (origin: string): string => origin.trim().replace(/\/+$/, '');
+const configuredOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:3000')
+  .split(',')
+  .map(normalizeOrigin)
+  .filter(Boolean);
+const extraOrigins = [process.env.FRONTEND_URL, process.env.CLIENT_URL]
+  .filter((value): value is string => Boolean(value && value.trim()))
+  .map(normalizeOrigin);
+const allowedOrigins = Array.from(new Set([...configuredOrigins, ...extraOrigins]));
+
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || process.env.NODE_ENV === 'development') {
+      const normalized = origin ? normalizeOrigin(origin) : '';
+      if (!origin || allowedOrigins.includes(normalized) || process.env.NODE_ENV === 'development') {
         callback(null, true);
       } else {
         callback(new Error(`CORS: Origin ${origin} not allowed.`));
       }
     },
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
   })
 );

@@ -171,33 +171,71 @@ export const toggleWishlist = asyncHandler(async (req: AuthRequest, res: Respons
   res.json({ success: true, isAdded, wishlist: user.wishlist });
 });
 
-const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-
 export const googleLogin = asyncHandler(async (req: Request, res: Response) => {
-  const { token } = req.body;
-  if (!token) throw new AppError("No Google token provided.", 400);
+  const credential = typeof req.body?.credential === 'string' ? req.body.credential.trim() : '';
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  const googleToken = credential || token;
 
-  let email, name, sub;
-  try {
-    const googleRes = await axios.get("https://www.googleapis.com/oauth2/v3/userinfo", {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    email = googleRes.data.email;
-    name = googleRes.data.name;
-    sub = googleRes.data.sub;
-  } catch (err) {
-    throw new AppError("Invalid Google token or unable to fetch profile.", 401);
+  if (!googleToken) {
+    throw new AppError('No Google token provided.', 400);
   }
 
-  if (!email) throw new AppError("Invalid Google profile", 401);
+  const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  if (!googleClientId) {
+    throw new AppError('Google authentication is not configured on the server.', 500);
+  }
 
-  let user = await User.findOne({ email });
+  let email: string | undefined;
+  let name: string | undefined;
+  let emailVerified: boolean | undefined;
+
+  const isJwtIdToken = Boolean(credential) || googleToken.split('.').length === 3;
+
+  try {
+    const client = new OAuth2Client(googleClientId);
+
+    if (isJwtIdToken) {
+      const ticket = await client.verifyIdToken({
+        idToken: googleToken,
+        audience: googleClientId,
+      });
+      const payload = ticket.getPayload();
+      if (!payload) {
+        throw new AppError('Invalid Google ID token payload.', 401);
+      }
+      email = payload.email;
+      name = payload.name;
+      emailVerified = payload.email_verified;
+    } else {
+      const tokenInfo = await client.getTokenInfo(googleToken);
+      if (tokenInfo.aud !== googleClientId && tokenInfo.azp !== googleClientId) {
+        throw new AppError('Google token was not issued for this application.', 401);
+      }
+
+      const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${googleToken}` },
+      });
+      email = googleRes.data.email;
+      name = googleRes.data.name;
+      emailVerified = googleRes.data.email_verified ?? tokenInfo.email_verified;
+    }
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError('Invalid Google token or unable to fetch profile.', 401);
+  }
+
+  if (!email || !emailVerified) {
+    throw new AppError('Invalid or unverified Google profile.', 401);
+  }
+
+  const normalizedEmail = email.toLowerCase().trim();
+  let user = await User.findOne({ email: normalizedEmail });
   if (!user) {
     user = await User.create({
-      name: name || "Google User",
-      email: email,
-      phone: "0000000000",
-      password: await bcrypt.hash(crypto.randomBytes(16).toString("hex"), 10),
+      name: name || 'Google User',
+      email: normalizedEmail,
+      phone: '0000000000',
+      password: await bcrypt.hash(crypto.randomBytes(16).toString('hex'), 10),
     });
   }
 
