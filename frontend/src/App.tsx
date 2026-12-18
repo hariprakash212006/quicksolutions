@@ -60,7 +60,7 @@ export function App() {
               <ScrollToTop />
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slateCustom-950 text-slate-900 dark:text-slate-100 transition-colors overflow-x-hidden w-full">
                 <Header />
-                <main className="flex-1 pb-20 md:pb-0">
+                <main className="flex-1">
                   <Routes>
                     <Route path="/" element={<Home />} />
                     <Route path="/shop" element={<Shop />} />

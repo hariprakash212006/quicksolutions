@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ShieldCheck, Phone, Mail, MapPin, MessageCircle, CreditCard, ExternalLink, Tv2, ArrowRight, Clock, Globe } from 'lucide-react';
 import axios from 'axios';
 import { useCMSQuery, useCategoriesTreeQuery } from '../../hooks/useStoreQueries';
 
 export const Footer: React.FC = () => {
+  const { pathname } = useLocation();
   const { data: cms, isPending: cmsPending } = useCMSQuery();
   const { data: categoriesData, isPending: categoriesLoading } = useCategoriesTreeQuery();
   const [email, setEmail] = useState('');
@@ -22,6 +23,8 @@ export const Footer: React.FC = () => {
   const businessHours = businessInfo?.businessHours?.trim() || '';
   const mapEmbedUrl = businessInfo?.mapEmbedUrl?.trim() || '';
   const social = businessInfo?.socialLinks || {};
+  const hasMobileBottomBar =
+    !pathname.startsWith('/admin') && !pathname.startsWith('/checkout');
   
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -306,19 +309,25 @@ export const Footer: React.FC = () => {
 
       {/* Bottom Bar */}
       <div className="bg-slateCustom-950 border-t border-slate-900/50">
-          <div className="max-w-7xl mx-auto px-4 py-6 flex flex-col md:flex-row items-center justify-between text-xs text-slate-500 gap-4 font-medium text-center md:text-left">
-            <div className="space-y-1">
-              <p>
+          <div
+            className={`max-w-7xl mx-auto px-4 pt-6 ${
+              hasMobileBottomBar
+                ? 'pb-[calc(108px_+_env(safe-area-inset-bottom,0px))]'
+                : 'pb-[calc(1.5rem_+_env(safe-area-inset-bottom,0px))]'
+            } md:pb-6 flex flex-col md:flex-row items-center justify-between text-xs text-slate-500 gap-4 font-medium text-center md:text-left`}
+          >
+            <div className="w-full md:w-auto space-y-2 md:space-y-1 leading-relaxed">
+              <p className="break-words">
                 © {new Date().getFullYear()} {businessName}{businessDomain ? ` (${businessDomain})` : ''}. All rights reserved.{' '}
-                {businessInfo?.gstin && <span className="block sm:inline sm:ml-2 sm:pl-2 sm:border-l sm:border-slate-700">GSTIN: {businessInfo.gstin}</span>}
+                {businessInfo?.gstin && <span className="block sm:inline sm:ml-2 sm:pl-2 sm:border-l sm:border-slate-700 mt-1 sm:mt-0">GSTIN: {businessInfo.gstin}</span>}
               </p>
-              <p className="text-slate-500">
+              <p className="text-slate-500 break-words">
                 Designed &amp; Developed by{' '}
                 <a
                   href="https://my-portfolio-blond-omega-61.vercel.app/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-slate-300 hover:text-brand-400 font-semibold transition-colors underline decoration-slate-700 underline-offset-4 hover:decoration-brand-400"
+                  className="text-slate-300 hover:text-brand-400 font-semibold transition-colors underline decoration-slate-700 underline-offset-4 hover:decoration-brand-400 break-words"
                 >
                   Hari Prakash P
                 </a>

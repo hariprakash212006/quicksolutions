@@ -1,53 +1,28 @@
-import nodemailer from 'nodemailer';
+import { sendEmail, EmailAttachment } from '../services/gmailService';
 
 /**
  * Unified Notification Service
- * In dev: logs to console (no actual email sent)
- * In prod: configure SMTP_HOST, SMTP_USER, SMTP_PASS in .env
+ * Sends transactional emails over HTTPS via Gmail API.
  */
 
 interface MailOptions {
   to: string;
   subject: string;
   html: string;
+  text?: string;
+  attachments?: EmailAttachment[];
 }
-
-const getTransporter = () => {
-  const isDev = process.env.NODE_ENV !== 'production';
-
-  if (isDev) {
-    // Ethereal / dev preview — no real email sent
-    return nodemailer.createTransport({
-      host: process.env.SMTP_HOST || 'smtp.ethereal.email',
-      port: Number(process.env.SMTP_PORT) || 587,
-      auth: {
-        user: process.env.SMTP_USER || '',
-        pass: process.env.SMTP_PASS || '',
-      },
-    });
-  }
-
-  return nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT) || 587,
-    secure: process.env.SMTP_SECURE === 'true',
-    auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS,
-    },
-  });
-};
 
 const sendMail = async (options: MailOptions): Promise<void> => {
   try {
-    const transporter = getTransporter();
-    const info = await transporter.sendMail({
-      from: `"Quick Solutions" <${process.env.SMTP_FROM || 'noreply@quicksolutionsforu.in'}>`,
+    const info = await sendEmail({
       to: options.to,
       subject: options.subject,
       html: options.html,
+      text: options.text,
+      attachments: options.attachments,
     });
-    console.log(`[Mailer] Email sent: ${info.messageId}`);
+    console.log(`[Mailer] Email sent: ${info.id || 'ok'}`);
   } catch (err: any) {
     console.error(`[Mailer] Failed to send email to ${options.to}: ${err.message}`);
   }

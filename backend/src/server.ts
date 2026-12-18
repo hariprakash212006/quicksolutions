@@ -9,6 +9,7 @@ import rateLimit from 'express-rate-limit';
 
 import { connectDB } from './config/db';
 import apiRoutes from './routes/api';
+import gmailAuthRoutes from './routes/gmailAuthRoutes';
 import { errorMiddleware } from './middleware/errorMiddleware';
 import { seedDatabase, syncCategoryHierarchy } from './utils/seeder';
 import { startAbandonedCartJob } from './jobs/abandonedCartJob';
@@ -148,7 +149,8 @@ app.get('/health', (_req: Request, res: Response) => {
   });
 });
 
-// ── API Routes ────────────────────────────────────────────────────────────────
+// ── OAuth & API Routes ────────────────────────────────────────────────────────
+app.use('/auth', gmailAuthRoutes);
 app.use('/api', apiRoutes);
 
 // ── 404 Handler ───────────────────────────────────────────────────────────────
